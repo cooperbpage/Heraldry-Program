@@ -50,7 +50,10 @@ export function buildFoliage(S: Structure, P: Params): Shape[] {
   for (const r of order) {
     // leaf ribs whose base sits on the parent: draw lobes, rib, tip
     drawRib(ctx, r);
-    drawLobes(ctx, r);
+    if (r.axis) {
+      // a smooth fluted stalk clasped by two pairs of sheathing leaves
+      for (const f of [0.3, 0.62]) drawSheath(ctx, r, Math.round((r.pts.length - 1) * f), 2.2);
+    } else drawLobes(ctx, r);
     drawTerminal(ctx, r);
     if (P.sheaths) for (const ci of r.children) drawSheath(ctx, r, ci, 1);
     if (r.start === 'root' && ctx.S.region.center) {
@@ -272,7 +275,7 @@ function leafSpine(ctx: Ctx, r: Rib, s0: number, side: number, L: number, theta0
   for (let i = 1; i < n; i++) {
     const u = i / (n - 1);
     const f = frameAt(r, s0 + u * L * 0.9);
-    let rel = theta0 * Math.pow(1 - u, 1.25) + 5 * DEG * u;
+    let rel = theta0 * (1 - 0.45 * u);
     const tu = clamp((u - 0.7) / 0.3, 0, 1);
     rel -= tipCurl * tu * tu; // the tip turns over, back toward the stem
     const d = rot(f.t, side * rel);
@@ -300,7 +303,7 @@ function leafSpine(ctx: Ctx, r: Rib, s0: number, side: number, L: number, theta0
  */
 interface LeafFlat { outline: V[]; lines: V[][]; eyes: V[][]; comma: V[]; commaLines: V[][] }
 
-function leafFlat(ctx: Ctx, L: number, Wp: (x: number) => number, Wn: (x: number) => number, nL: number, wrap: number): LeafFlat {
+function leafFlat(ctx: Ctx, L: number, Wp: (x: number) => number, Wn: (x: number) => number, nL: number, wrap: number, outerSign = 1): LeafFlat {
   const { P, rng } = ctx;
   const J = P.jitter;
   const tau = mix(100, 32, P.pointed) * DEG;
@@ -310,19 +313,27 @@ function leafFlat(ctx: Ctx, L: number, Wp: (x: number) => number, Wn: (x: number
   const xTip0 = L * 0.8;
 
   // eye positions: lobes shorten toward the tip
-  const wts: number[] = [];
-  for (let i = 0; i < nL; i++) wts.push(Math.pow(0.86, i) * rng.jit(1, 0.08 * J));
-  const tot = wts.reduce((a, b) => a + b, 0);
-  const x0 = L * 0.03;
-  const xe: number[] = [x0];
-  for (let i = 0; i < nL; i++) xe.push(xe[i] + ((xTip0 - x0) * wts[i]) / tot);
+  const eyesAt = (n: number) => {
+    const wts: number[] = [];
+    for (let i = 0; i < n; i++) wts.push(Math.pow(0.86, i) * rng.jit(1, 0.08 * J));
+    const tot = wts.reduce((a, b) => a + b, 0);
+    const x0 = L * 0.03;
+    const xe: number[] = [x0];
+    for (let i = 0; i < n; i++) xe.push(xe[i] + ((xTip0 - x0) * wts[i]) / tot);
+    return xe;
+  };
 
   const side = (W: (x: number) => number, sign: number): V[] => {
+    // the stem-side edge stays calm: half as many lobes, small, no eyes
+    const inner = sign !== outerSign;
+    const nS = inner ? Math.max(1, Math.ceil(nL / 2)) : nL;
+    const xe = eyesAt(nS);
+    const nLs = nS;
     const pts: V[] = [];
     const push = (seg: V[]) => { if (pts.length) seg = seg.slice(1); pts.push(...seg); };
     const ye = (x: number) => (x >= L - 1e-6 ? 0 : Math.max(wrap, W(x) * 0.34));
-    for (let i = 0; i <= nL; i++) {
-      const isTip = i === nL;
+    for (let i = 0; i <= nLs; i++) {
+      const isTip = i === nLs;
       const a = xe[i], b = isTip ? L : xe[i + 1], span = b - a;
       const Wl = Math.max(W(a + span * (isTip ? 0.2 : 0.6)), 1);
       if (Wl < ctx.minLobe) {
@@ -331,8 +342,8 @@ function leafFlat(ctx: Ctx, L: number, Wp: (x: number) => number, Wn: (x: number
         continue;
       }
       let k = Math.round(P.fingers + (i === 0 ? -1 : 0) + rng.range(-0.4, 0.4) * J);
-      if (Wl < ctx.minLobe * 4) k = Math.min(k, 3);
-      if (Wl < ctx.minLobe * 2.5) k = Math.min(k, 2);
+      if (Wl < ctx.minLobe * 6) k = Math.min(k, 2);
+      if (inner) k = Math.min(k, 2);
       k = clamp(k, 1, 6);
       // fingers radiate from a point just above the eye, fanning from an
       // upright back finger to a forward leading finger that overhangs the
@@ -351,14 +362,14 @@ function leafFlat(ctx: Ctx, L: number, Wp: (x: number) => number, Wn: (x: number
         const t = Math.atan2(tp.y - O.y, tp.x - O.x);
         th.push(t);
         T.push(tp);
-        dirs.push(t - curl * (0.3 + 0.7 * u) - 8 * DEG);
+        dirs.push(t - curl * (0.3 + 0.7 * u) - 24 * DEG);
         flen.push(dist(tp, O));
       }
       push(hermite(v(a, ya), fromAngle(70 * DEG), T[0], fromAngle(dirs[0] - tau / 2), 0.5, 0.45, 14));
       for (let j = 0; j < k - 1; j++) {
         const tm = (th[j] + th[j + 1]) / 2;
         const mid = lerpV(T[j], T[j + 1], 0.5);
-        const Sj = lerpV(mid, O, mix(0.45, 0.62, P.pointed) * depth);
+        const Sj = lerpV(mid, O, mix(0.24, 0.36, P.pointed) * depth);
         const tg = fromAngle(tm - Math.PI / 2);
         push(hermite(T[j], fromAngle(dirs[j] + Math.PI + tau / 2), Sj, tg, 0.45, 0.3, 10));
         push(hermite(Sj, tg, T[j + 1], fromAngle(dirs[j + 1] - tau / 2), 0.3, 0.5, 10));
@@ -379,7 +390,7 @@ function leafFlat(ctx: Ctx, L: number, Wp: (x: number) => number, Wn: (x: number
         }
       }
       // eye in the sinus ahead of this lobe (not after the last)
-      if (i < nL && P.eyes > 0.02 && Wl > ctx.minLobe * 3) {
+      if (!inner && i < nLs && P.eyes > 0.02 && Wl > ctx.minLobe * 3) {
         const re = Math.max(0.8, span * mix(0.025, 0.06, P.eyes));
         const c = v(b - re * 0.2, ye(b) + re * 0.9);
         const tipA = -112 * DEG;
@@ -398,28 +409,29 @@ function leafFlat(ctx: Ctx, L: number, Wp: (x: number) => number, Wn: (x: number
   const bot = side(Wn, -1);
   // tip: the blade narrows to a point; over it the turn-over curls back as
   // a smooth comma toward the outer side, its underside marked by lines
-  const xa = xe[nL];
+  const xa = L * 0.8;
   const pl = top[top.length - 1], pb = bot[bot.length - 1];
   const tipPts: V[] = [pl, pb];
   // turn-over: the tip curls back over the outer side like a breaking wave
-  const c = Math.max((L - xa) * 0.85, ctx.minLobe * 1.5);
-  const A = v(L - 0.15 * c, 0.02 * c), B = v(L + 0.12 * c, 0.42 * c), C = v(L - 0.32 * c, 0.9 * c);
-  const K = v(L - 0.82 * c, 0.52 * c), D = v(L - 0.32 * c, 0.42 * c);
+  const c = Math.max((L - xa) * 0.9, ctx.minLobe * 1.5);
+  const A = v(L - 0.25 * c, 0.02 * c), B = v(L + 0.12 * c, 0.26 * c), C = v(L - 0.3 * c, 0.52 * c);
+  const K = v(L - 1.05 * c, 0.3 * c), D = v(L - 0.4 * c, 0.26 * c);
   const comma = [
-    ...hermite(A, norm(v(1, 0.6)), B, v(0, 1), 0.45, 0.45, 10),
-    ...hermite(B, v(0, 1), C, norm(v(-1, 0.15)), 0.5, 0.45, 12).slice(1),
-    ...hermite(C, norm(v(-1, 0.15)), K, norm(v(-0.55, -0.83)), 0.45, 0.35, 10).slice(1),
-    ...hermite(K, norm(v(0.95, 0.15)), D, norm(v(0.95, -0.1)), 0.35, 0.4, 8).slice(1),
-    ...hermite(D, norm(v(0.55, -0.83)), A, norm(v(0.6, -0.8)), 0.35, 0.4, 8).slice(1),
+    ...hermite(A, norm(v(1, 0.45)), B, norm(v(0.1, 1)), 0.45, 0.45, 10),
+    ...hermite(B, norm(v(0.1, 1)), C, norm(v(-1, 0.25)), 0.5, 0.45, 12).slice(1),
+    ...hermite(C, norm(v(-1, 0.05)), K, norm(v(-0.85, -0.5)), 0.5, 0.35, 12).slice(1),
+    ...hermite(K, norm(v(0.97, 0.05)), D, norm(v(1, 0.05)), 0.4, 0.4, 10).slice(1),
+    ...hermite(D, norm(v(0.8, -0.6)), A, norm(v(0.7, -0.7)), 0.35, 0.4, 8).slice(1),
   ];
   const commaLines: V[][] = [];
-  for (const f of [0.35, 0.65]) {
-    const p0 = lerpV(D, B, f * 0.5), p1 = lerpV(C, B, 0.25 + f * 0.25);
-    commaLines.push(hermite(p0, norm(v(0.7, 0.7)), p1, norm(v(-0.3, 1)), 0.4, 0.4, 8));
+  for (const f of [0.3, 0.6]) {
+    const p0 = lerpV(D, A, f * 0.6), p1 = lerpV(C, B, 0.2 + f * 0.4);
+    commaLines.push(hermite(p0, norm(v(0.9, 0.4)), p1, norm(v(-0.1, 1)), 0.4, 0.4, 8));
   }
   // midrib: two lines converging toward the tip
   const outline = [...top, ...tipPts.slice(1), ...bot.slice(0, -1).reverse()];
-  return { outline, lines, eyes, comma, commaLines };
+  const fl = (q: V) => v(q.x, q.y * outerSign);
+  return { outline, lines, eyes, comma: comma.map(fl), commaLines: commaLines.map((l) => l.map(fl)) };
 }
 
 /** Map leaf-flat coords onto a curved spine (y may be either sign). */
@@ -440,7 +452,7 @@ function spineMapper(sp: Rib) {
  * One acanthus leaf on stem r at arc s0: midrib leaving at 20-35 deg and
  * curving with the stem; outline built by leafFlat; base wraps the stem.
  */
-function drawLeaf(ctx: Ctx, r: Rib, s0: number, side: number, H: number, opts: { theta0?: number; inner?: number } = {}) {
+function drawLeaf(ctx: Ctx, r: Rib, s0: number, side: number, H: number, opts: { theta0?: number; inner?: number; tries?: number } = {}) {
   const { P, rng } = ctx;
   const J = P.jitter;
   const L = H * mix(1.6, 2.4, P.sweep) * rng.jit(1, 0.1 * J);
@@ -470,9 +482,17 @@ function drawLeaf(ctx: Ctx, r: Rib, s0: number, side: number, H: number, opts: {
   const innerW = (x: number) => Math.min(Hw * 0.55 * (opts.inner ?? 1) * env(x / Ls), Math.max(innerRoom(x) * 0.95, Hw * 0.18 * env(x / Ls)) + 1);
   const nL = clamp(Math.round(mix(2.6, 4.2, P.lobeDensity) + rng.range(-0.3, 0.3) + (H > lobeCap(ctx, r) * 0.8 ? 0.6 : 0)), 2, 5);
   const wrap = Math.max(ctx.P.line, sampleArr(r, r.hw, s0) * 0.6);
-  const lf = leafFlat(ctx, Ls, side > 0 ? outerW : innerW, side > 0 ? innerW : outerW, nL, wrap);
+  const lf = leafFlat(ctx, Ls, side > 0 ? outerW : innerW, side > 0 ? innerW : outerW, nL, wrap, side);
   // leafFlat's +y is the spine's left normal; outer side is `side`
   const m = spineMapper(spine);
+  // never let the frame slice a leaf: shrink it, or drop it
+  const margin = P.line * 3;
+  const world = lf.outline.map(m);
+  const outside = world.some((q) => ctx.S.field.bdist(q) < margin) || lf.comma.some((q) => ctx.S.field.bdist(m(q)) < margin);
+  if (outside) {
+    if ((opts.tries ?? 0) < 2) drawLeaf(ctx, r, s0, side, H * 0.72, { ...opts, tries: (opts.tries ?? 0) + 1 });
+    return;
+  }
   ctx.out.push({ paths: [lf.outline.map(m)], closed: true, fill: 'paper', w: 1 });
   for (const ln of lf.lines) ctx.out.push({ paths: [ln.map(m)], closed: false, fill: 'none', w: 0.42 });
   for (const e of lf.eyes) ctx.out.push({ paths: [e.map(m)], closed: true, fill: 'ink', w: 0.4 });
@@ -543,7 +563,7 @@ function drawLobes(ctx: Ctx, r: Rib) {
     if (u < 0.3) return mix(0.75, 1, u / 0.3);
     return r.end === 'eye' ? mix(1, 0.45, (u - 0.3) / 0.7) : mix(1, 0.7, (u - 0.3) / 0.7);
   };
-  let lastSide = 0;
+  let lastSide = 0, lastL = 0, gapDone = false;
   let guard = 0;
   const leaves: { s: number; side: number; H: number }[] = [];
   while (s < sEnd && guard++ < 200) {
@@ -555,6 +575,8 @@ function drawLobes(ctx: Ctx, r: Rib) {
       return room(side) * (convex ? (nearEye ? 0.5 : outBias) : (nearEye ? 2.5 : 1)) * (side === lastSide ? 0.45 : 1);
     };
     const side = score(1) >= score(-1) ? 1 : -1;
+    if (side === lastSide && leaves.length && !gapDone) { s += lastL * 0.3; gapDone = true; continue; }
+    gapDone = false;
     let acc = 0;
     for (let q = 0; q < 4; q++) acc += extAt(ctx, r, side, s + q * 15);
     const H = Math.min(cap, (acc / 4) * 1.15) * grad(s) * rng.jit(1, 0.1 * J);
@@ -562,6 +584,7 @@ function drawLobes(ctx: Ctx, r: Rib) {
     leaves.push({ s, side, H });
     lastSide = side;
     const Lleaf = H * mix(1.6, 2.4, P.sweep);
+    lastL = Lleaf;
     const kap = Math.abs(sampleArr(r, r.kap, s + Lleaf * 0.5));
     let step = Lleaf * 0.62 * (1 + bare) * rng.jit(1, 0.15 * J);
     if (kap > 1e-4) step = Math.min(step, 1.4 / kap);
@@ -619,7 +642,7 @@ function drawRib(ctx: Ctx, r: Rib) {
   }
   // flutes and beads (the stem as a fluted, beaded rib)
   const minHw = 2.6;
-  if (P.flutes && r.gen === 0) {
+  if ((P.flutes && r.gen === 0) || r.axis) {
     for (const side of [1, -1]) {
       const seg: V[] = [];
       for (let i = 0; i < n; i++) {
@@ -633,7 +656,7 @@ function drawRib(ctx: Ctx, r: Rib) {
       if (seg.length > 6) ctx.out.push({ paths: [seg], closed: r.closed && seg.length === n, fill: 'none', w: 0.5 });
     }
   }
-  if (P.beads && r.gen === 0 && r.kind !== 'leaf') {
+  if (P.beads && r.gen === 0 && r.kind !== 'leaf' && !r.axis) {
     let s = r.hw[0] * 3;
     const sEnd = r.closed ? r.length : r.length * 0.9;
     while (s < sEnd) {

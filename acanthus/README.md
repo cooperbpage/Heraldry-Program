@@ -60,7 +60,13 @@ engraved acanthus, 19th-c. carving manuals) and from rounds of critique.
    leaves before the eye turn inward to fill the curl.
 7. Junctions are hidden under a sheathing calyx; the panel root sits in a calyx.
 8. Borders: a running wave stem along the band with one scroll per bay;
-   optionally mirror-symmetric with motifs where the stems meet.
+   optionally mirror-symmetric (one quadrant grown and mirrored) with
+   rosettes where the stems meet. The straight frieze is one wave module
+   grown once and repeated exactly, like a classical running scroll.
+9. Symmetric panels have an axial stalk crowned by a rosette and a basal
+   calyx from which the two halves spring.
+10. No ornament is cut by the frame: a leaf that would cross it is shrunk or
+    left out.
 
 **Leaves**
 1. Leaves grow at nodes, one per node, with bare stem between them, on the
@@ -74,9 +80,12 @@ engraved acanthus, 19th-c. carving manuals) and from rounds of critique.
    sinus bottoms are rounded, only fingertips are sharp.
 5. Lobes are graduated, shortening toward the tip; the tip is a three-finger
    lobe that turns over, shown by underside lines.
-6. A filled teardrop eye sits at each sinus bottom; a pipe line runs from the
-   eye region into each lobe's leading finger.
-7. Line hierarchy: contours heavier than inner lines (veins ~0.4x);
+6. A filled teardrop eye sits at each sinus bottom on the outer side; a pipe
+   line runs from each lobe's root into its leading finger. The stem-side
+   edge stays calm: fewer, smaller lobes and no eyes.
+7. Notches between fingers are about a third the depth of the sinuses
+   between lobes, so a leaf reads first as 3–4 scallops, then as fingers.
+8. Line hierarchy: contours heavier than inner lines (veins ~0.4x);
    no inner detail on small lobes.
 
 ## Rebuilding from source (optional)

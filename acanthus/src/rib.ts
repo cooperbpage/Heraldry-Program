@@ -29,6 +29,7 @@ export interface Rib {
   start: RibEnd;
   children: number[];  // sample indices where children attach
   sense: number;       // +1/-1 spiral turning sense (sign of curvature in the spiral)
+  axis?: boolean;      // central axial stalk of a symmetric panel
 }
 
 export const DS = 2; // sampling step (px)

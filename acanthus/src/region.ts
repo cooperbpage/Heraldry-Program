@@ -14,6 +14,13 @@ export interface Region {
   /** Border symmetry: mirror lines (the region is one quadrant / half). */
   mirrorX: number | null;
   mirrorY: number | null;
+  /** Frieze: width of the module that is grown once and repeated. */
+  repeatX?: number | null;
+}
+
+/** Period of the running wave stem in border modes. */
+export function waveLength(P: Params, half: number) {
+  return half * 2 * (1.6 + (3.0 - 1.6) * P.waves);
 }
 
 /** Sutherland-Hodgman clip of a polygon against x>=c / x<=c / y>=c / y<=c. */
@@ -180,10 +187,15 @@ export function makeRegion(P: Params): Region {
         center: { pts: resample([v(cx, cy), v(x1, cy)], 2), closed: false }, bandHalf: bh / 2, axisX: null, mirrorX: cx, mirrorY: null,
       };
     }
-    const pts = P.reverse ? centerPts.reverse() : centerPts;
+    // classical running scroll: grow one module (one wave period) and repeat it exactly
+    const lam = waveLength(P, bh / 2);
+    const mx1 = Math.min(x1, x0 + lam);
+    const mod = roundedRect(x0, cy - bh / 2, mx1, cy + bh / 2, 0);
+    const mpts = resample([v(x0, cy), v(mx1, cy)], 2);
     return {
-      bbox: fbox, outer: ensureClockwise(outer), inner: null,
-      frame: [outer], center: { pts, closed: false }, bandHalf: bh / 2, axisX: null, mirrorX: null, mirrorY: null,
+      bbox: { ...fbox, x1: mx1 }, outer: ensureClockwise(mod), inner: null,
+      frame: [outer], center: { pts: P.reverse ? mpts.reverse() : mpts, closed: false }, bandHalf: bh / 2, axisX: null, mirrorX: null, mirrorY: null,
+      repeatX: mx1 - x0,
     };
   }
   const rc = band * (0.3 + P.corner * 1.1);

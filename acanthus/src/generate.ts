@@ -24,6 +24,17 @@ export function generate(P: Params, opts: { paper?: string; ink?: string; debug?
     shapes = [...all, ...shapes];
     region = makeRegion({ ...P, symmetry: false });
   }
+  if (S.region.repeatX) {
+    const lam = S.region.repeatX;
+    const n = Math.ceil(P.width / lam) + 1;
+    const all: Shape[] = [];
+    for (let k = -1; k <= n; k++) {
+      if (k === 0) continue;
+      all.push(...shapes.map((s) => ({ ...s, paths: s.paths.map((p) => p.map((q) => v(q.x + k * lam, q.y))) })));
+    }
+    shapes = [...all, ...shapes];
+    region = { ...S.region, outer: S.region.frame[0] };
+  }
   let debug = '';
   if (opts.debug) {
     debug = S.ribs.map((r) => `<path d="M${r.pts.map((p) => p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('L')}" fill="none" stroke="red" stroke-width="0.6"/>`).join('');

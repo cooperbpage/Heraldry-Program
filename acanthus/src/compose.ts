@@ -1,7 +1,7 @@
 import { V, v, add, sub, mul, norm, dist, rot, fromAngle, mix, clamp, resample, cross, dot } from './vec';
 import { Rng } from './rng';
 import type { Params } from './params';
-import { Region, makeRegion } from './region';
+import { Region, makeRegion, waveLength } from './region';
 import { Field } from './field';
 import { Rib, DS, finalize, logSpiral, spiralDir, tangencies, leadIn, wavePath, RibKind } from './rib';
 
@@ -60,7 +60,7 @@ export function buildStructure(P: Params): Structure {
 
   // branch scrolls fill the big voids, then free leaves fill what is left
   const minScroll = P.mode === 'border'
-    ? region.bandHalf * mix(0.95, 0.5, P.branching)
+    ? region.bandHalf * mix(0.7, 0.35, P.branching)
     : scale * mix(0.2, 0.07, P.branching);
   grow(S, P, 'scroll', minScroll, 80);
   const minLeaf = P.mode === 'border'
@@ -87,9 +87,9 @@ function buildBorderRoot(S: Structure, P: Params) {
   const c = S.region.center!;
   const half = S.region.bandHalf;
   const amp = half * mix(0.2, 0.75, P.amplitude);
-  const lambda = half * 2 * mix(1.6, 3.0, P.waves);
+  const lambda = S.region.repeatX ? S.region.repeatX : waveLength(P, half);
   const sym = S.region.mirrorX != null;
-  const pts = wavePath(c.pts, c.closed, amp, lambda, sym ? (S.rng.chance(0.5) ? 0 : Math.PI) : S.rng.range(0, Math.PI * 2));
+  const pts = wavePath(c.pts, c.closed, amp, lambda, sym ? (S.rng.chance(0.5) ? 0 : Math.PI) : S.region.repeatX ? 0 : S.rng.range(0, Math.PI * 2));
   const env = Math.max(S.hw0 * 1.8, Math.min(S.envCap0 * 0.6, (half - amp) * 0.4));
   const n = pts.length;
   const rib = finalize({
@@ -139,7 +139,7 @@ function buildFillRoots(S: Structure, P: Params) {
     const endR = S.scale * 0.075;
     const axis = finalize({
       id: id++, gen: 0, kind: 'main', pts, hw: pts.map((_, i) => S.hw0 * (1 - 0.3 * i / n)), env: pts.map(() => S.envCap0 * 0.75),
-      closed: false, parent: -1, parentIdx: 0, pole: null, b: S.b, endR, end: 'seam', start: 'open', children: [], sense: 0,
+      closed: false, parent: -1, parentIdx: 0, pole: null, b: S.b, endR, end: 'seam', start: 'open', children: [], sense: 0, axis: true,
     });
     addRib(S, axis);
     S.field.markDisk(pts[n - 1], endR * 1.5);
