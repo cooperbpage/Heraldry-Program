@@ -1,0 +1,14 @@
+{
+  "name": "acanthus",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Procedural acanthus scroll ornament generator (line drawing).",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2",
+    "typescript": "5.6.3"
+  }
+}

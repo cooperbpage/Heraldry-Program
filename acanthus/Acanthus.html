@@ -1,0 +1,1975 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Acanthus Generator</title>
+<style>
+  :root { --bg:#efe9dd; --panel:#f8f4ec; --ink:#2a241d; --muted:#7a6f60; --line:#d8cfbf; --accent:#7b4b2a; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--ink); font: 13px/1.35 Georgia, 'Times New Roman', serif; }
+  #app { display:grid; grid-template-columns: 300px 1fr; height:100vh; }
+  aside { background:var(--panel); border-right:1px solid var(--line); overflow-y:auto; padding:14px 14px 40px; }
+  h1 { font-size:20px; font-weight:normal; letter-spacing:.06em; margin:0 0 2px; }
+  .sub { color:var(--muted); font-style:italic; margin-bottom:12px; }
+  .group { border-top:1px solid var(--line); padding:8px 0 4px; }
+  .group h3 { margin:2px 0 6px; font-size:11px; text-transform:uppercase; letter-spacing:.14em; color:var(--accent); font-weight:normal; }
+  .row { display:grid; grid-template-columns: 112px 1fr 38px; align-items:center; gap:6px; margin:4px 0; cursor:default; }
+  .row.select { grid-template-columns: 112px 1fr; }
+  .row.check { grid-template-columns: 18px 1fr; cursor:pointer; }
+  .row output { text-align:right; font-variant-numeric: tabular-nums; color:var(--muted); font-size:12px; }
+  .row input[type=range] { width:100%; accent-color: var(--accent); }
+  select, input[type=text] { width:100%; font:inherit; padding:3px 5px; border:1px solid var(--line); background:#fff; border-radius:3px; color:var(--ink); }
+  button { font:inherit; padding:5px 10px; border:1px solid #b9a98f; background:#fff; border-radius:3px; cursor:pointer; color:var(--ink); }
+  button:hover { background:#f3ebdd; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .bar { display:flex; gap:6px; flex-wrap:wrap; margin:6px 0; }
+  .codebox { display:flex; gap:6px; }
+  .codebox input { flex:1; font-family: Consolas, monospace; font-size:11px; }
+  main { display:flex; flex-direction:column; min-width:0; }
+  #top { display:flex; align-items:center; gap:10px; padding:8px 14px; border-bottom:1px solid var(--line); background:var(--panel); }
+  #status { color:var(--muted); font-style:italic; margin-left:auto; }
+  #stage { flex:1; overflow:auto; display:flex; align-items:center; justify-content:center; padding:18px; }
+  #stage svg { max-width:100%; max-height:100%; height:auto; box-shadow: 0 2px 14px rgba(60,40,20,.18); background:#fff; }
+  label.seed { display:flex; gap:6px; align-items:center; }
+  label.seed input { width:120px; font-family: Consolas, monospace; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <h1>Acanthus</h1>
+    <div class="sub">procedural acanthus scrollwork</div>
+    <div class="bar">
+      <button id="newSeed" class="primary" title="Same settings, new random growth">New seed</button>
+      <button id="randomize" title="Random settings and seed">Randomize all</button>
+      <button id="reset" title="Default settings, keep seed">Reset</button>
+    </div>
+    <div style="margin:8px 0 2px;color:var(--muted)">Design code (settings + seed)</div>
+    <div class="codebox"><input id="code" type="text" spellcheck="false"><button id="copy">Copy</button></div>
+    <div class="bar"><button id="load" title="Paste a design code above, then load it">Load code</button></div>
+    <div id="controls"></div>
+  </aside>
+  <main>
+    <div id="top">
+      <label class="seed">Seed <input id="seed" type="text" spellcheck="false"></label>
+      <button id="svg">Export SVG</button>
+      <button id="png">Export PNG</button>
+      <span id="status"></span>
+    </div>
+    <div id="stage"></div>
+  </main>
+</div>
+<script>
+"use strict";
+(() => {
+  // src/params.ts
+  var DEFAULTS = {
+    seed: "acanthus",
+    mode: "fill",
+    shape: "rect",
+    width: 700,
+    height: 1e3,
+    band: 150,
+    corner: 0.6,
+    origin: "bottom-left",
+    symmetry: false,
+    waves: 0.5,
+    amplitude: 0.55,
+    reverse: false,
+    tightness: 0.5,
+    scrollSize: 0.6,
+    branching: 0.6,
+    leafiness: 0.6,
+    stemWidth: 9,
+    lobeSize: 0.55,
+    lobeDensity: 0.55,
+    fingers: 3,
+    pointed: 0.6,
+    sweep: 0.6,
+    curl: 0.55,
+    asymmetry: 0.55,
+    eyes: 0.5,
+    veins: 0.6,
+    beads: true,
+    flutes: true,
+    terminal: "rosette",
+    sheaths: true,
+    jitter: 0.35,
+    line: 1.3,
+    frame: true
+  };
+  var KEYS = [
+    "seed",
+    "mode",
+    "shape",
+    "width",
+    "height",
+    "band",
+    "corner",
+    "origin",
+    "symmetry",
+    "waves",
+    "amplitude",
+    "reverse",
+    "tightness",
+    "scrollSize",
+    "branching",
+    "leafiness",
+    "stemWidth",
+    "lobeSize",
+    "lobeDensity",
+    "fingers",
+    "pointed",
+    "sweep",
+    "curl",
+    "asymmetry",
+    "eyes",
+    "veins",
+    "beads",
+    "flutes",
+    "terminal",
+    "sheaths",
+    "jitter",
+    "line",
+    "frame"
+  ];
+  var PREFIX = "ACN1-";
+  function b64urlEncode(s) {
+    const bytes = new TextEncoder().encode(s);
+    let bin = "";
+    bytes.forEach((b) => bin += String.fromCharCode(b));
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function b64urlDecode(s) {
+    s = s.replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    const bin = atob(s);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+  function encodeParams(p) {
+    const arr = KEYS.map((k) => {
+      const val = p[k];
+      if (typeof val === "number") return Math.round(val * 1e3) / 1e3;
+      if (typeof val === "boolean") return val ? 1 : 0;
+      return val;
+    });
+    return PREFIX + b64urlEncode(JSON.stringify(arr));
+  }
+  function decodeParams(code) {
+    try {
+      code = code.trim();
+      if (!code.startsWith(PREFIX)) return null;
+      const arr = JSON.parse(b64urlDecode(code.slice(PREFIX.length)));
+      if (!Array.isArray(arr)) return null;
+      const p = { ...DEFAULTS };
+      KEYS.forEach((k, i) => {
+        if (i >= arr.length) return;
+        const def = DEFAULTS[k];
+        const val = arr[i];
+        if (typeof def === "boolean") p[k] = !!val;
+        else if (typeof def === "number") {
+          if (typeof val === "number" && isFinite(val)) p[k] = val;
+        } else if (typeof val === "string") p[k] = val;
+      });
+      return p;
+    } catch {
+      return null;
+    }
+  }
+
+  // src/rng.ts
+  var Rng = class _Rng {
+    constructor(seed) {
+      let h1 = 1779033703, h2 = 3144134277, h3 = 1013904242, h4 = 2773480762;
+      for (let i = 0; i < seed.length; i++) {
+        const k = seed.charCodeAt(i);
+        h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
+        h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
+        h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
+        h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
+      }
+      h1 = Math.imul(h3 ^ h1 >>> 18, 597399067);
+      h2 = Math.imul(h4 ^ h2 >>> 22, 2869860233);
+      h3 = Math.imul(h1 ^ h3 >>> 17, 951274213);
+      h4 = Math.imul(h2 ^ h4 >>> 19, 2716044179);
+      this.a = (h1 ^ h2 ^ h3 ^ h4) >>> 0;
+      this.b = (h2 ^ h1) >>> 0;
+      this.c = (h3 ^ h1) >>> 0;
+      this.d = (h4 ^ h1) >>> 0;
+      for (let i = 0; i < 12; i++) this.next();
+    }
+    next() {
+      this.a >>>= 0;
+      this.b >>>= 0;
+      this.c >>>= 0;
+      this.d >>>= 0;
+      let t = this.a + this.b | 0;
+      this.a = this.b ^ this.b >>> 9;
+      this.b = this.c + (this.c << 3) | 0;
+      this.c = this.c << 21 | this.c >>> 11;
+      this.d = this.d + 1 | 0;
+      t = t + this.d | 0;
+      this.c = this.c + t | 0;
+      return (t >>> 0) / 4294967296;
+    }
+    range(a, b) {
+      return a + (b - a) * this.next();
+    }
+    /** symmetric jitter: x * (1 +- amt) */
+    jit(x, amt) {
+      return x * (1 + (this.next() * 2 - 1) * amt);
+    }
+    int(a, b) {
+      return Math.floor(this.range(a, b + 1));
+    }
+    pick(arr) {
+      return arr[Math.floor(this.next() * arr.length)];
+    }
+    chance(p) {
+      return this.next() < p;
+    }
+    /** Derive an independent child stream. */
+    fork(tag) {
+      return new _Rng(tag + ":" + this.next().toString(36));
+    }
+  };
+  function newSeed() {
+    const chars = "abcdefghijkmnpqrstuvwxyz23456789";
+    let s = "";
+    const buf = new Uint32Array(8);
+    (globalThis.crypto ?? { getRandomValues: (b) => b.map(() => Math.random() * 2 ** 32) }).getRandomValues(buf);
+    for (let i = 0; i < 8; i++) s += chars[buf[i] % chars.length];
+    return s;
+  }
+
+  // src/vec.ts
+  var v = (x, y) => ({ x, y });
+  var add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
+  var sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
+  var mul = (a, s) => ({ x: a.x * s, y: a.y * s });
+  var dot = (a, b) => a.x * b.x + a.y * b.y;
+  var cross = (a, b) => a.x * b.y - a.y * b.x;
+  var len = (a) => Math.hypot(a.x, a.y);
+  var dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  var norm = (a) => {
+    const l = Math.hypot(a.x, a.y) || 1;
+    return { x: a.x / l, y: a.y / l };
+  };
+  var perp = (a) => ({ x: -a.y, y: a.x });
+  var lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+  var fromAngle = (a, r = 1) => ({ x: Math.cos(a) * r, y: Math.sin(a) * r });
+  var rot = (a, t) => {
+    const c = Math.cos(t), s = Math.sin(t);
+    return { x: a.x * c - a.y * s, y: a.x * s + a.y * c };
+  };
+  var clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+  var mix = (a, b, t) => a + (b - a) * t;
+  function bezier(p0, p1, p2, p3, n) {
+    const out = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n, u = 1 - t;
+      const a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+      out.push({ x: a * p0.x + b * p1.x + c * p2.x + d * p3.x, y: a * p0.y + b * p1.y + c * p2.y + d * p3.y });
+    }
+    return out;
+  }
+  function hermite(p0, d0, p1, d1, k0 = 0.38, k1 = 0.38, n = 12) {
+    const c = dist(p0, p1);
+    return bezier(p0, add(p0, mul(d0, c * k0)), sub(p1, mul(d1, c * k1)), p1, n);
+  }
+  function resample(pts, ds, closed = false) {
+    const src = closed ? [...pts, pts[0]] : pts;
+    if (src.length < 2) return src.slice();
+    const out = [src[0]];
+    let carry = 0;
+    for (let i = 1; i < src.length; i++) {
+      const a = src[i - 1], b = src[i];
+      const L = dist(a, b);
+      let t = ds - carry;
+      while (t <= L) {
+        out.push(lerp(a, b, t / L));
+        t += ds;
+      }
+      carry = L - (t - ds);
+    }
+    if (!closed) {
+      const last = src[src.length - 1];
+      if (dist(out[out.length - 1], last) > ds * 0.3) out.push(last);
+      else out[out.length - 1] = last;
+    } else if (dist(out[out.length - 1], src[0]) < ds * 0.5) out.pop();
+    return out;
+  }
+  function smoothPoly(pts, iters = 1, closed = false) {
+    let p = pts;
+    for (let k = 0; k < iters; k++) {
+      const n = p.length;
+      const q = [];
+      for (let i = 0; i < n; i++) {
+        if (!closed && (i === 0 || i === n - 1)) {
+          q.push(p[i]);
+          continue;
+        }
+        const a = p[(i - 1 + n) % n], b = p[i], c = p[(i + 1) % n];
+        q.push({ x: (a.x + 2 * b.x + c.x) / 4, y: (a.y + 2 * b.y + c.y) / 4 });
+      }
+      p = q;
+    }
+    return p;
+  }
+
+  // src/region.ts
+  function signedArea(p) {
+    let a = 0;
+    for (let i = 0; i < p.length; i++) {
+      const q = p[i], r = p[(i + 1) % p.length];
+      a += q.x * r.y - r.x * q.y;
+    }
+    return a / 2;
+  }
+  function roundedRect(x0, y0, x1, y1, r, ds = 2) {
+    r = Math.max(0, Math.min(r, (x1 - x0) / 2, (y1 - y0) / 2));
+    const pts = [];
+    const arc = (cx, cy, a0) => {
+      const n = Math.max(1, Math.ceil(r * Math.PI / 2 / ds));
+      for (let i = 0; i <= n; i++) {
+        const a = a0 + i / n * (Math.PI / 2);
+        pts.push(v(cx + Math.cos(a) * r, cy + Math.sin(a) * r));
+      }
+    };
+    arc(x1 - r, y0 + r, -Math.PI / 2);
+    arc(x1 - r, y1 - r, 0);
+    arc(x0 + r, y1 - r, Math.PI / 2);
+    arc(x0 + r, y0 + r, Math.PI);
+    return resample(pts, ds, true);
+  }
+  function ellipsePoly(cx, cy, rx, ry, ds = 2) {
+    const n = Math.max(64, Math.ceil(Math.PI * (rx + ry) / ds));
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + i / n * Math.PI * 2;
+      pts.push(v(cx + Math.cos(a) * rx, cy + Math.sin(a) * ry));
+    }
+    return resample(pts, ds, true);
+  }
+  function shieldPoly(x0, y0, x1, y1, ds = 2, soften = 6) {
+    const w = x1 - x0, h = y1 - y0, cx = (x0 + x1) / 2;
+    const yMid = y0 + h * 0.4;
+    const raw = [v(x0, y0), v(x1, y0), v(x1, yMid)];
+    const n = 40;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      const a = v(x1, yMid), c1 = v(x1, yMid + (y1 - yMid) * 0.55), c2 = v(cx + w * 0.22, y1 - (y1 - yMid) * 0.12), b = v(cx, y1);
+      const u = 1 - t;
+      raw.push(v(
+        u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * b.x,
+        u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y
+      ));
+    }
+    const right = raw.slice(3);
+    for (let i = right.length - 2; i >= 0; i--) raw.push(v(2 * cx - right[i].x, right[i].y));
+    raw.push(v(x0, yMid));
+    let p = resample(raw, ds, true);
+    p = smoothPoly(p, soften, true);
+    return resample(p, ds, true);
+  }
+  function offsetClosed(p, d) {
+    const ccw = signedArea(p) > 0;
+    const n = p.length;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const a = p[(i - 1 + n) % n], b = p[(i + 1) % n];
+      const t = norm(sub(b, a));
+      const o = ccw ? v(t.y, -t.x) : v(-t.y, t.x);
+      out.push(add(p[i], mul(o, d)));
+    }
+    return out;
+  }
+  function ensureClockwise(p) {
+    return signedArea(p) > 0 ? p : p.slice().reverse();
+  }
+  function baseShape(shape, x0, y0, x1, y1, cornerR) {
+    if (shape === "ellipse") return ellipsePoly((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2);
+    if (shape === "shield") return shieldPoly(x0, y0, x1, y1, 2, Math.max(2, Math.round(cornerR / 2)));
+    return roundedRect(x0, y0, x1, y1, cornerR);
+  }
+  function makeRegion(P2) {
+    const W = P2.width, H = P2.height;
+    const m = Math.round(Math.min(W, H) * 0.04);
+    const x0 = m, y0 = m, x1 = W - m, y1 = H - m;
+    const bbox = { x0, y0, x1, y1 };
+    if (P2.mode === "fill") {
+      const shape = P2.shape === "frieze" ? "rect" : P2.shape;
+      let outer2 = ensureClockwise(baseShape(shape, x0, y0, x1, y1, Math.min(W, H) * 0.02));
+      let axisX = null;
+      const frame = [outer2];
+      if (P2.symmetry) {
+        axisX = W / 2;
+        const clipped = [];
+        const n = outer2.length;
+        for (let i = 0; i < n; i++) {
+          const a = outer2[i], b = outer2[(i + 1) % n];
+          const ain = a.x <= axisX, bin = b.x <= axisX;
+          if (ain) clipped.push(a);
+          if (ain !== bin) {
+            const t = (axisX - a.x) / (b.x - a.x);
+            clipped.push(v(axisX, a.y + (b.y - a.y) * t));
+          }
+        }
+        outer2 = ensureClockwise(clipped);
+      }
+      return { bbox, outer: outer2, inner: null, frame, center: null, bandHalf: 0, axisX };
+    }
+    const band = Math.max(40, Math.min(P2.band, Math.min(W, H) * 0.42));
+    const half = band / 2;
+    if (P2.shape === "frieze") {
+      const bh = Math.min(band, H - 2 * m);
+      const cy = H / 2;
+      const outer2 = roundedRect(x0, cy - bh / 2, x1, cy + bh / 2, 0);
+      const centerPts = resample([v(x0, cy), v(x1, cy)], 2);
+      const pts2 = P2.reverse ? centerPts.reverse() : centerPts;
+      return {
+        bbox: { x0, y0: cy - bh / 2, x1, y1: cy + bh / 2 },
+        outer: ensureClockwise(outer2),
+        inner: null,
+        frame: [outer2],
+        center: { pts: pts2, closed: false },
+        bandHalf: bh / 2,
+        axisX: null
+      };
+    }
+    const rc = band * (0.3 + P2.corner * 1.1);
+    let center = ensureClockwise(baseShape(P2.shape, x0 + half, y0 + half, x1 - half, y1 - half, rc));
+    if (P2.shape !== "rect") center = resample(smoothPoly(center, 4, true), 2, true);
+    let outer, inner;
+    if (P2.shape === "rect") {
+      outer = roundedRect(x0, y0, x1, y1, rc + half);
+      inner = roundedRect(x0 + band, y0 + band, x1 - band, y1 - band, Math.max(0, rc - half));
+    } else {
+      outer = offsetClosed(center, half);
+      inner = resample(smoothPoly(offsetClosed(center, -half), 3, true), 2, true);
+    }
+    outer = ensureClockwise(outer);
+    inner = ensureClockwise(inner);
+    const pts = P2.reverse ? center.slice().reverse() : center;
+    return { bbox, outer, inner, frame: [outer, inner], center: { pts, closed: true }, bandHalf: half, axisX: null };
+  }
+
+  // src/field.ts
+  var Field = class {
+    constructor(x0, y0, x1, y1, cell) {
+      // true distance to nearest stem envelope or boundary
+      /** Boundary counts this many times less than stems (foliage may approach the frame). */
+      this.boundaryWeight = 2.2;
+      this.cell = cell;
+      this.ox = x0 - cell * 2;
+      this.oy = y0 - cell * 2;
+      this.w = Math.ceil((x1 - x0) / cell) + 4;
+      this.h = Math.ceil((y1 - y0) / cell) + 4;
+      this.occ = new Uint8Array(this.w * this.h);
+      this.base = new Uint8Array(this.w * this.h);
+      this.tabu = new Uint8Array(this.w * this.h);
+      this.d = new Float32Array(this.w * this.h);
+      this.bd = new Float32Array(this.w * this.h).fill(1e9);
+      this.dt = new Float32Array(this.w * this.h);
+    }
+    /** Mark everything outside the region as occupied (scanline polygon fill). */
+    markOutside(r) {
+      const { w, h } = this;
+      this.occ.fill(1);
+      const polys = [r.outer, ...r.inner ? [r.inner] : []];
+      for (let j = 0; j < h; j++) {
+        const y = this.oy + (j + 0.5) * this.cell;
+        const xs = [];
+        for (const poly of polys) {
+          for (let i = 0, k = poly.length - 1; i < poly.length; k = i++) {
+            const a = poly[i], b = poly[k];
+            if (a.y > y !== b.y > y) xs.push(a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y));
+          }
+        }
+        xs.sort((a, b) => a - b);
+        for (let q = 0; q + 1 < xs.length; q += 2) {
+          const i0 = Math.max(0, Math.ceil((xs[q] - this.ox) / this.cell - 0.5));
+          const i1 = Math.min(w - 1, Math.floor((xs[q + 1] - this.ox) / this.cell - 0.5));
+          for (let i = i0; i <= i1; i++) this.occ[j * w + i] = 0;
+        }
+      }
+      this.base.set(this.occ);
+      this.edt(this.base, this.bd);
+      this.occ.fill(0);
+    }
+    markDisk(p, r, arr = this.occ) {
+      const c = this.cell;
+      const ci = (p.x - this.ox) / c - 0.5, cj = (p.y - this.oy) / c - 0.5, rr = r / c;
+      const i0 = Math.max(0, Math.floor(ci - rr)), i1 = Math.min(this.w - 1, Math.ceil(ci + rr));
+      const j0 = Math.max(0, Math.floor(cj - rr)), j1 = Math.min(this.h - 1, Math.ceil(cj + rr));
+      const r2 = rr * rr;
+      for (let j = j0; j <= j1; j++)
+        for (let i = i0; i <= i1; i++) {
+          const dx = i - ci, dy = j - cj;
+          if (dx * dx + dy * dy <= r2) arr[j * this.w + i] = 1;
+        }
+    }
+    /** Distance used for growth: stems count fully, the frame counts less. */
+    compute() {
+      this.edt(this.occ, this.d);
+      const k = this.boundaryWeight;
+      for (let i = 0; i < this.d.length; i++) {
+        const bt = this.base[i] ? 0 : this.bd[i];
+        this.dt[i] = Math.min(this.d[i], bt);
+        if (bt * k < this.d[i]) this.d[i] = bt * k;
+      }
+    }
+    /** Felzenszwalb & Huttenlocher EDT of mask into out. */
+    edt(mask, out) {
+      const { w, h } = this;
+      const INF = 1e20;
+      const f2 = new Float64Array(Math.max(w, h));
+      const dOut = new Float64Array(Math.max(w, h));
+      const vv = new Int32Array(Math.max(w, h));
+      const z = new Float64Array(Math.max(w, h) + 1);
+      const grid = new Float64Array(w * h);
+      for (let i = 0; i < w * h; i++) grid[i] = mask[i] ? 0 : INF;
+      const edt1 = (n) => {
+        let k = 0;
+        vv[0] = 0;
+        z[0] = -INF;
+        z[1] = INF;
+        for (let q = 1; q < n; q++) {
+          let s = (f2[q] + q * q - (f2[vv[k]] + vv[k] * vv[k])) / (2 * q - 2 * vv[k]);
+          while (s <= z[k]) {
+            k--;
+            s = (f2[q] + q * q - (f2[vv[k]] + vv[k] * vv[k])) / (2 * q - 2 * vv[k]);
+          }
+          k++;
+          vv[k] = q;
+          z[k] = s;
+          z[k + 1] = INF;
+        }
+        k = 0;
+        for (let q = 0; q < n; q++) {
+          while (z[k + 1] < q) k++;
+          const dq = q - vv[k];
+          dOut[q] = dq * dq + f2[vv[k]];
+        }
+      };
+      for (let i = 0; i < w; i++) {
+        for (let j = 0; j < h; j++) f2[j] = grid[j * w + i];
+        edt1(h);
+        for (let j = 0; j < h; j++) grid[j * w + i] = dOut[j];
+      }
+      for (let j = 0; j < h; j++) {
+        for (let i = 0; i < w; i++) f2[i] = grid[j * w + i];
+        edt1(w);
+        for (let i = 0; i < w; i++) out[j * w + i] = Math.min(1e9, Math.sqrt(dOut[i]) * this.cell);
+      }
+    }
+    /** Distance to nearest occupied (bilinear). Outside grid => 0. */
+    dist(p) {
+      return this.sample(this.d, p);
+    }
+    /** True distance to the nearest stem envelope or frame. */
+    tdist(p) {
+      return this.sample(this.dt, p);
+    }
+    /** True distance to the frame. */
+    bdist(p) {
+      return this.sample(this.bd, p);
+    }
+    sample(d, p) {
+      const x = (p.x - this.ox) / this.cell - 0.5, y = (p.y - this.oy) / this.cell - 0.5;
+      const i = Math.floor(x), j = Math.floor(y);
+      if (i < 0 || j < 0 || i >= this.w - 1 || j >= this.h - 1) return 0;
+      const fx = x - i, fy = y - j, w = this.w;
+      const a = d[j * w + i], b = d[j * w + i + 1], c = d[(j + 1) * w + i], e = d[(j + 1) * w + i + 1];
+      return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + e * fx) * fy;
+    }
+    inRegion(p) {
+      const i = Math.floor((p.x - this.ox) / this.cell), j = Math.floor((p.y - this.oy) / this.cell);
+      if (i < 0 || j < 0 || i >= this.w || j >= this.h) return false;
+      return this.base[j * this.w + i] === 0;
+    }
+    /** Largest empty circle not covered by the tabu mask. */
+    argmax() {
+      let best = -1, bi = 0;
+      for (let k = 0; k < this.d.length; k++) {
+        if (this.tabu[k]) continue;
+        if (this.dt[k] > best) {
+          best = this.dt[k];
+          bi = k;
+        }
+      }
+      const i = bi % this.w, j = Math.floor(bi / this.w);
+      return { p: { x: this.ox + (i + 0.5) * this.cell, y: this.oy + (j + 0.5) * this.cell }, r: best };
+    }
+  };
+
+  // src/rib.ts
+  var DS = 2;
+  function finalize(r) {
+    const p = r.pts, n = p.length;
+    const tan = [], nrm = [], s = [], kap = [];
+    let acc = 0;
+    for (let i = 0; i < n; i++) {
+      const a = r.closed ? p[(i - 1 + n) % n] : p[Math.max(0, i - 1)];
+      const b = r.closed ? p[(i + 1) % n] : p[Math.min(n - 1, i + 1)];
+      const t = norm(sub(b, a));
+      tan.push(t);
+      nrm.push(perp(t));
+      if (i > 0) acc += dist(p[i - 1], p[i]);
+      s.push(acc);
+    }
+    for (let i = 0; i < n; i++) {
+      const i0 = r.closed ? (i - 2 + n) % n : Math.max(0, i - 2);
+      const i1 = r.closed ? (i + 2) % n : Math.min(n - 1, i + 2);
+      const span = r.closed ? DS * 4 : Math.max(1e-6, (i1 - i0) * DS);
+      kap.push(cross(tan[i0], tan[i1]) / span);
+    }
+    const length = acc + (r.closed ? dist(p[n - 1], p[0]) : 0);
+    return { ...r, tan, nrm, s, kap, length };
+  }
+  function spiralDir(p, c, sigma, b) {
+    const er = norm(sub(p, c));
+    return norm(sub(mul(perp(er), sigma), mul(er, b)));
+  }
+  function logSpiral(p, c, sigma, b, rEnd, maxTurn = Infinity) {
+    const d = sub(p, c);
+    const r0 = len(d);
+    const th0 = Math.atan2(d.y, d.x);
+    const pts = [p];
+    const rs = [r0];
+    const k = Math.sqrt(1 + b * b);
+    let phi = 0, r = r0;
+    let guard = 0;
+    while (r > rEnd && phi < maxTurn && guard++ < 2e4) {
+      phi += DS / (r * k);
+      r = r0 * Math.exp(-b * phi);
+      const th = th0 + sigma * phi;
+      pts.push(v(c.x + Math.cos(th) * r, c.y + Math.sin(th) * r));
+      rs.push(r);
+    }
+    return { pts, r: rs };
+  }
+  function tangencies(rib, c, b, i0, i1, step = 1) {
+    const out = [];
+    let prevF = NaN, prevSig = 0, prevI = -1;
+    const n = rib.pts.length;
+    for (let k = i0; k <= i1; k += step) {
+      const i = rib.closed ? (k % n + n) % n : k;
+      if (i < 0 || i >= n) continue;
+      const p = rib.pts[i], t = rib.tan[i];
+      const er = norm(sub(p, c));
+      const sig = Math.sign(cross(er, t)) || 1;
+      const u = norm(sub(mul(perp(er), sig), mul(er, b)));
+      const f2 = cross(u, t);
+      if (prevI >= 0 && sig === prevSig && Math.sign(f2) !== Math.sign(prevF) && dot(u, t) > 0.8) {
+        const a = Math.abs(prevF) / (Math.abs(prevF) + Math.abs(f2) || 1);
+        const pa = rib.pts[prevI];
+        out.push({ idx: a < 0.5 ? prevI : i, p: add(pa, mul(sub(p, pa), a)), sigma: sig });
+      }
+      prevF = f2;
+      prevSig = sig;
+      prevI = i;
+    }
+    return out;
+  }
+  function leadIn(o, h, p, t, k0 = 0.42, k1 = 0.42) {
+    const n = Math.max(8, Math.ceil(dist(o, p) / DS));
+    return resample(hermite(o, h, p, t, k0, k1, n * 2), DS);
+  }
+  function wavePath(center, closed, amp, lambda0, phase) {
+    const pts = resample(center, DS, closed);
+    const n = pts.length;
+    const L = n * DS;
+    const waves = closed ? Math.max(2, Math.round(L / lambda0)) : L / lambda0;
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const a = pts[closed ? (i - 1 + n) % n : Math.max(0, i - 1)];
+      const b = pts[closed ? (i + 1) % n : Math.min(n - 1, i + 1)];
+      const nn = perp(norm(sub(b, a)));
+      const s = i * DS;
+      const off = amp * Math.sin(s / L * waves * Math.PI * 2 + phase);
+      out.push(add(pts[i], mul(nn, off)));
+    }
+    return resample(out, DS, closed);
+  }
+  function frameAt(r, s) {
+    const n = r.pts.length;
+    if (r.closed) {
+      const L = r.length;
+      s = (s % L + L) % L;
+    }
+    const f2 = s / DS;
+    if (!r.closed && f2 <= 0) {
+      const t2 = r.tan[0];
+      return { p: add(r.pts[0], mul(t2, s)), t: t2, n: r.nrm[0], i: 0 };
+    }
+    if (!r.closed && f2 >= n - 1) {
+      const t2 = r.tan[n - 1];
+      return { p: add(r.pts[n - 1], mul(t2, s - r.s[n - 1])), t: t2, n: r.nrm[n - 1], i: n - 1 };
+    }
+    const i = Math.floor(f2), a = f2 - i;
+    const j = r.closed ? (i + 1) % n : i + 1;
+    const t = norm(add(mul(r.tan[i], 1 - a), mul(r.tan[j], a)));
+    return { p: add(mul(r.pts[i], 1 - a), mul(r.pts[j], a)), t, n: perp(t), i };
+  }
+  function sampleArr(r, arr, s) {
+    const n = arr.length;
+    if (r.closed) {
+      const L = r.length;
+      s = (s % L + L) % L;
+      const f3 = s / DS, i2 = Math.floor(f3) % n, a2 = f3 - Math.floor(f3);
+      return arr[i2] * (1 - a2) + arr[(i2 + 1) % n] * a2;
+    }
+    const f2 = clamp(s / DS, 0, n - 1), i = Math.min(n - 2, Math.floor(f2)), a = f2 - i;
+    if (n < 2) return arr[0];
+    return arr[i] * (1 - a) + arr[i + 1] * a;
+  }
+
+  // src/compose.ts
+  function buildStructure(P2) {
+    const rng = new Rng(P2.seed + "|structure");
+    const region = makeRegion(P2);
+    const bb = region.bbox;
+    const scale = P2.mode === "border" ? region.bandHalf * 2 : Math.min(bb.x1 - bb.x0, bb.y1 - bb.y0);
+    const cell = clamp(Math.max(bb.x1 - bb.x0, bb.y1 - bb.y0) / 260, 2, 6);
+    const field = new Field(bb.x0, bb.y0, bb.x1, bb.y1, cell);
+    field.markOutside(region);
+    const boundary = field;
+    const b = mix(0.3, 0.13, P2.tightness);
+    const q = Math.exp(-2 * Math.PI * b);
+    const rho = 0.92 * (1 - q) / (1 + q);
+    const hw0 = P2.stemWidth / 2;
+    const envCap0 = P2.mode === "border" ? region.bandHalf * mix(0.3, 0.55, P2.lobeSize) : scale * mix(0.05, 0.11, P2.lobeSize);
+    const S = { region, ribs: [], field, boundary, scale, b, rho, hw0, envCap0, rng };
+    if (P2.mode === "border") buildBorderRoot(S, P2);
+    else buildFillRoots(S, P2);
+    const minScroll = P2.mode === "border" ? region.bandHalf * mix(0.75, 0.38, P2.branching) : scale * mix(0.17, 0.05, P2.branching);
+    grow(S, P2, "scroll", minScroll, 80);
+    const minLeaf = P2.mode === "border" ? region.bandHalf * mix(0.42, 0.16, P2.leafiness) : scale * mix(0.075, 0.022, P2.leafiness);
+    grow(S, P2, "leaf", minLeaf, 160);
+    return S;
+  }
+  function markRib(S, r) {
+    for (let i = 0; i < r.pts.length; i += 2) S.field.markDisk(r.pts[i], r.env[i]);
+    if (r.end === "eye" && r.pole) S.field.markDisk(r.pole, r.endR * 1.25);
+  }
+  function addRib(S, r) {
+    S.ribs.push(r);
+    markRib(S, r);
+  }
+  function buildBorderRoot(S, P2) {
+    const c = S.region.center;
+    const half = S.region.bandHalf;
+    const amp = half * mix(0.15, 0.6, P2.amplitude);
+    const lambda = half * 2 * mix(1.5, 3.6, P2.waves);
+    const pts = wavePath(c.pts, c.closed, amp, lambda, S.rng.range(0, Math.PI * 2));
+    const env = Math.max(S.hw0 * 1.8, Math.min(S.envCap0 * 0.6, (half - amp) * 0.4));
+    const n = pts.length;
+    const rib = finalize({
+      id: 0,
+      gen: 0,
+      kind: "main",
+      pts,
+      hw: new Array(n).fill(S.hw0),
+      env: new Array(n).fill(env),
+      closed: c.closed,
+      parent: -1,
+      parentIdx: 0,
+      pole: null,
+      b: S.b,
+      endR: 0,
+      end: "open",
+      start: "open",
+      children: [],
+      sense: 0
+    });
+    addRib(S, rib);
+  }
+  function originFor(P2, S) {
+    const bb = S.region.bbox;
+    const W = bb.x1 - bb.x0, H = bb.y1 - bb.y0;
+    const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
+    const up = v(0, -1);
+    if (S.region.axisX != null) {
+      return [{ o: v(S.region.axisX, bb.y1 - H * 0.02), h: norm(rot(up, -0.32)) }];
+    }
+    switch (P2.origin) {
+      case "bottom":
+        return [{ o: v(cx, bb.y1 - H * 0.01), h: norm(rot(up, S.rng.range(-0.3, 0.3))) }];
+      case "left":
+        return [{ o: v(bb.x0 + W * 0.01, cy + H * 0.15), h: norm(rot(v(1, 0), -0.35)) }];
+      case "top-left":
+        return [{ o: v(bb.x0 + W * 0.12, bb.y0 + H * 0.01), h: norm(rot(v(0, 1), -0.4)) }];
+      case "center": {
+        const a = S.rng.range(0, Math.PI * 2);
+        return [{ o: v(cx, cy), h: fromAngle(a) }, { o: v(cx, cy), h: fromAngle(a + Math.PI) }];
+      }
+      case "bottom-left":
+      default:
+        return [{ o: v(bb.x0 + W * 0.18, bb.y1 - H * 0.01), h: norm(rot(up, 0.3)) }];
+    }
+  }
+  function buildFillRoots(S, P2) {
+    const origins = originFor(P2, S);
+    let id = 0;
+    for (const { o, h } of origins) {
+      S.field.compute();
+      const r = bestRoot(S, P2, o, h, id);
+      if (r) {
+        r.id = id++;
+        addRib(S, r);
+      }
+    }
+  }
+  function envAlong(S, P2, rs, cap) {
+    return rs.map((r) => Math.max(S.hw0 * 1.2, Math.min(cap, S.rho * r)));
+  }
+  function bestRoot(S, P2, o, h, id) {
+    for (let relax = 0; relax < 3; relax++) {
+      const r = bestRootTry(S, P2, o, h, id, relax);
+      if (r) return r;
+    }
+    return null;
+  }
+  function bestRootTry(S, P2, o, h, id, relax) {
+    const { field, rng } = S;
+    const bb = S.region.bbox;
+    let best = null, bestScore = -Infinity;
+    const cap = S.envCap0 * 1.1;
+    const sizeBias = mix(0.55, 1, P2.scrollSize);
+    for (let trial = 0; trial < 500; trial++) {
+      const c = v(rng.range(bb.x0, bb.x1), rng.range(bb.y0, bb.y1));
+      const Dc = field.tdist(c);
+      if (Dc < S.scale * (0.12 - relax * 0.04)) continue;
+      const r0 = Dc * rng.range(0.65, 1.1) * sizeBias * (1 - relax * 0.15);
+      const oc = sub(o, c);
+      const dOC = Math.hypot(oc.x, oc.y);
+      if (dOC < r0 * 1.15) continue;
+      const sigma = rng.chance(0.5) ? 1 : -1;
+      const beta = Math.acos(clamp(r0 / dOC, -1, 1));
+      const th0 = Math.atan2(oc.y, oc.x) + sigma * beta + sigma * rng.range(0.05, 1.3);
+      const p0 = add(c, fromAngle(th0, r0));
+      if (!field.inRegion(p0)) continue;
+      const t0 = spiralDir(p0, c, sigma, S.b);
+      if (dist(o, p0) < r0 * 0.5) continue;
+      const lead = leadIn(o, h, p0, t0, rng.range(0.3, 0.55), rng.range(0.3, 0.6));
+      const endR = Math.min(r0 * endRatio(P2), eyeCap(S, P2));
+      const sp = logSpiral(p0, c, sigma, S.b, endR);
+      const pts = [...lead, ...sp.pts.slice(1)];
+      if (pts.length < 20) continue;
+      const spEnv = envAlong(S, P2, sp.r, cap);
+      const env = [];
+      const ramp = cap * 2.2;
+      for (let i = 0; i < lead.length; i++) env.push(Math.min(spEnv[0], cap) * clamp(i * DS / ramp, 0.15, 1));
+      for (let i = 1; i < sp.pts.length; i++) env.push(spEnv[i]);
+      let ok = true;
+      for (let i = 0; i < pts.length; i += 2) {
+        const need = i * DS < ramp ? env[i] * 0.4 : env[i] * 0.8;
+        if (field.dist(pts[i]) < need) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+      let maxK = 0, turn = 0;
+      for (let i = 2; i < lead.length - 2; i++) {
+        const a = norm(sub(lead[i], lead[i - 2])), b2 = norm(sub(lead[i + 2], lead[i]));
+        const k = Math.abs(a.x * b2.y - a.y * b2.x) / (4 * DS);
+        maxK = Math.max(maxK, k);
+        turn += Math.abs(Math.asin(clamp(a.x * b2.y - a.y * b2.x, -1, 1))) / 2;
+      }
+      if (maxK > 1 / (cap * (1 - relax * 0.3)) || turn > Math.PI * (1.1 + relax * 0.3)) continue;
+      for (let i = 0; i < sp.pts.length && ok; i += 4) {
+        for (let j = 0; j < lead.length - 30; j += 4) {
+          if (dist(sp.pts[i], lead[j]) < (spEnv[i] + env[j]) * 0.9) {
+            ok = false;
+            break;
+          }
+        }
+      }
+      if (!ok) continue;
+      const leadLen = lead.length * DS;
+      const score = r0 * r0 * 6 + leadLen * cap * 0.4 - Math.max(0, leadLen - S.scale * 0.9) * cap * 1.5 + rng.range(0, r0 * r0 * 0.6);
+      if (score > bestScore) {
+        const n = pts.length;
+        const hw = [];
+        for (let i = 0; i < n; i++) {
+          const rr = i < lead.length ? Infinity : sp.r[i - lead.length + 1];
+          hw.push(Math.max(1, Math.min(S.hw0, rr * 0.1)));
+        }
+        bestScore = score;
+        best = finalize({
+          id,
+          gen: 0,
+          kind: "main",
+          pts,
+          hw,
+          env,
+          closed: false,
+          parent: -1,
+          parentIdx: 0,
+          pole: c,
+          b: S.b,
+          endR,
+          end: "eye",
+          start: "root",
+          children: [],
+          sense: sigma
+        });
+      }
+    }
+    return best;
+  }
+  function eyeCap(S, P2) {
+    return S.scale * (P2.terminal === "rosette" ? mix(0.075, 0.05, P2.tightness) : mix(0.045, 0.03, P2.tightness));
+  }
+  function endRatio(P2) {
+    if (P2.terminal === "rosette") return mix(0.3, 0.2, P2.tightness);
+    return mix(0.16, 0.08, P2.tightness);
+  }
+  function grow(S, P2, kind, minR, maxCount) {
+    const { field, rng } = S;
+    field.tabu.fill(0);
+    let count = 0;
+    for (let iter = 0; iter < maxCount * 3 && count < maxCount; iter++) {
+      field.compute();
+      const { p: c0, r: D0 } = field.argmax();
+      if (D0 < minR) break;
+      let rib = search(S, P2, kind, c0, D0, minR);
+      if (!rib) {
+        const e = 4;
+        const gx = field.tdist(v(c0.x + e, c0.y)) - field.tdist(v(c0.x - e, c0.y));
+        const gy = field.tdist(v(c0.x, c0.y + e)) - field.tdist(v(c0.x, c0.y - e));
+        const g = norm(v(gx, gy));
+        for (const f2 of [0.35, 0.55]) {
+          const c1 = sub(c0, mul(g, D0 * f2));
+          const D1 = field.tdist(c1);
+          if (D1 < minR * 0.7) continue;
+          rib = search(S, P2, kind, c1, D1, minR);
+          if (rib) break;
+        }
+      }
+      if (!rib) {
+        field.markDisk(c0, Math.max(D0 * 0.5, field.cell * 2), field.tabu);
+        continue;
+      }
+      rib.id = S.ribs.length;
+      S.ribs[rib.parent].children.push(rib.parentIdx);
+      addRib(S, rib);
+      count++;
+    }
+  }
+  function search(S, P2, kind, c0, D0, minR) {
+    const { field, rng } = S;
+    let best = null, bestScore = -Infinity;
+    const consider = (cand, parent, idx, sigma, r0, c, bonus) => {
+      if (!cand) return;
+      const opp = parent.kap[idx] * sigma < -1 / (S.scale * 3) ? 1 : 0;
+      const size = kind === "scroll" ? r0 : Math.sqrt(cand.length * r0);
+      const score = size * bonus * (1 + 0.25 * opp) * (1 - 0.3 * dist(c, c0) / D0) * rng.range(0.93, 1.07);
+      if (score > bestScore) {
+        bestScore = score;
+        best = cand;
+      }
+    };
+    const eligible = (parent) => parent.kind !== "leaf" && !(kind === "scroll" && parent.gen >= maxGen(P2));
+    const range = (parent) => {
+      const n = parent.pts.length;
+      const i0 = parent.closed ? 0 : Math.ceil(parent.env[0] * 2.5 / DS);
+      const i1 = parent.closed ? n - 1 : Math.floor(n * (kind === "leaf" ? 0.92 : 0.82));
+      return [i0, i1];
+    };
+    for (let t = 0; t < 10; t++) {
+      const c = t === 0 ? c0 : add(c0, fromAngle(rng.range(0, Math.PI * 2), D0 * Math.sqrt(rng.next()) * 0.6));
+      const Dc = field.tdist(c);
+      if (Dc < D0 * 0.45) continue;
+      const b = kind === "leaf" ? S.b * rng.range(1.3, 2.4) : rng.jit(S.b, 0.12);
+      for (const parent of S.ribs) {
+        if (!eligible(parent)) continue;
+        const [i0, i1] = range(parent);
+        for (const tg of tangencies(parent, c, b, i0, i1, 2)) {
+          const pe = parent.env[tg.idx];
+          if (kind === "scroll" && pe < minR * 0.15) continue;
+          if (parent.hw[tg.idx] < 1.2) continue;
+          if (!branchSpacingOk(parent, tg.idx, kind, pe)) continue;
+          const r0 = dist(tg.p, c);
+          if (r0 > Dc * 1.35 || r0 < minR * 0.4) continue;
+          consider(makeBranch(S, P2, kind, parent, tg.idx, tg.p, c, tg.sigma, b, r0), parent, tg.idx, tg.sigma, r0, c, 1.15);
+        }
+      }
+    }
+    const cands = [];
+    for (const parent of S.ribs) {
+      if (!eligible(parent)) continue;
+      const [i0, i1] = range(parent);
+      for (let i = i0; i <= i1; i += 3) {
+        const d = dist(parent.pts[i], c0) - parent.env[i];
+        if (d < D0 * 2.2) cands.push({ parent, idx: i, d });
+      }
+    }
+    cands.sort((x, y) => x.d - y.d);
+    const pool = Math.min(cands.length, 200);
+    for (let k = 0; k < Math.min(48, pool); k++) {
+      const { parent, idx } = cands[Math.floor(Math.pow(rng.next(), 1.3) * pool)];
+      if (parent.hw[idx] < 1.2) continue;
+      if (!branchSpacingOk(parent, idx, kind, parent.env[idx])) continue;
+      const p = parent.pts[idx], tt = parent.tan[idx];
+      for (let q = 0; q < 4; q++) {
+        const c = add(c0, fromAngle(rng.range(0, Math.PI * 2), D0 * Math.sqrt(rng.next()) * 0.5));
+        const Dc = field.tdist(c);
+        if (Dc < D0 * 0.5) continue;
+        const sigma = Math.sign(cross(tt, sub(c, p))) || 1;
+        const b = kind === "leaf" ? S.b * rng.range(1.2, 2.4) : rng.jit(S.b, 0.15);
+        const r0 = Dc * (kind === "leaf" ? rng.range(0.45, 1) : rng.range(0.6, 1.05));
+        if (r0 < minR * 0.4) continue;
+        const pc = sub(p, c);
+        const dPC = Math.hypot(pc.x, pc.y);
+        if (dPC < r0 * 1.05) continue;
+        const beta = Math.acos(clamp(r0 / dPC, -1, 1));
+        const th0 = Math.atan2(pc.y, pc.x) + sigma * beta + sigma * rng.range(0.03, 1);
+        const p0 = add(c, fromAngle(th0, r0));
+        const u0 = spiralDir(p0, c, sigma, b);
+        const ch = norm(sub(p0, p));
+        if (dot(u0, ch) < 0 || dot(tt, ch) < 0.15) continue;
+        if (dist(p, p0) > r0 * 2.2 + 40) continue;
+        const lead = leadIn(p, tt, p0, u0, 0.38, 0.38);
+        if (!leadOk(lead, r0)) continue;
+        consider(makeBranch(S, P2, kind, parent, idx, p, c, sigma, b, r0, lead), parent, idx, sigma, r0, c, 1);
+      }
+    }
+    return best;
+  }
+  function maxGen(P2) {
+    return P2.mode === "border" ? 2 : 4;
+  }
+  function branchSpacingOk(parent, idx, kind, pe) {
+    const sHere = parent.s[idx];
+    for (const ci of parent.children) {
+      let ds = Math.abs(parent.s[ci] - sHere);
+      if (parent.closed) ds = Math.min(ds, parent.length - ds);
+      if (ds < pe * (kind === "leaf" ? 1.6 : 2.5)) return false;
+    }
+    return true;
+  }
+  function leadOk(lead, r0) {
+    let maxK = 0, turn = 0, flips = 0, prev = 0;
+    for (let i = 3; i < lead.length - 3; i++) {
+      const a = norm(sub(lead[i], lead[i - 3])), b2 = norm(sub(lead[i + 3], lead[i]));
+      const cr = a.x * b2.y - a.y * b2.x;
+      const k = cr / (3 * DS);
+      if (Math.abs(k) > maxK) maxK = Math.abs(k);
+      turn += Math.abs(cr) / 3;
+      const sg = Math.abs(k) > 1e-3 ? Math.sign(k) : 0;
+      if (sg && prev && sg !== prev) flips++;
+      if (sg) prev = sg;
+    }
+    return maxK < 1 / (r0 * 0.55) && turn < Math.PI * 0.9 && flips <= 1;
+  }
+  function makeBranch(S, P2, kind, parent, idx, p, c, sigma, b, r0, lead = null) {
+    const { field } = S;
+    const gen = parent.gen + 1;
+    let sp;
+    let endR = 0;
+    const p0 = lead ? lead[lead.length - 1] : p;
+    if (kind === "scroll") {
+      endR = Math.max(S.hw0 * 1.6, Math.min(r0 * endRatio(P2), eyeCap(S, P2) * Math.pow(0.8, gen)));
+      sp = logSpiral(p0, c, sigma, b, endR);
+    } else {
+      const turn = mix(1.6, 3.4, P2.curl);
+      sp = logSpiral(p0, c, sigma, b, r0 * 0.12, turn);
+    }
+    if (lead) sp = { pts: [...lead, ...sp.pts.slice(1)], r: [...lead.map(() => r0), ...sp.r.slice(1)] };
+    const n = sp.pts.length;
+    if (n < 8) return null;
+    const capGen = S.envCap0 * Math.pow(0.82, gen);
+    const env = [];
+    const hw = [];
+    const hwStart = parent.hw[idx] * (kind === "leaf" ? 0.7 : 0.85);
+    for (let i = 0; i < n; i++) {
+      const u = i / (n - 1);
+      if (kind === "scroll") {
+        env.push(Math.max(1.5, Math.min(capGen, S.rho * sp.r[i])));
+        hw.push(Math.max(0.9, Math.min(hwStart, sp.r[i] * 0.1)));
+      } else {
+        env.push(Math.max(1.5, Math.min(capGen * 1.3, r0 * 0.62) * (0.45 + 0.55 * Math.sin(Math.PI * Math.min(1, 0.25 + 0.85 * u)))));
+        hw.push(Math.max(0.6, hwStart * (1 - 0.85 * u)));
+      }
+    }
+    let exitS = -1;
+    const pn = parent.pts.length;
+    const pEnv = parent.env[idx];
+    const maxPeel = Math.max(r0 * 1.6, 60);
+    const rampLen = Math.max(r0 * 0.5, 16);
+    let cut = n;
+    let maxDp = 0;
+    for (let i = 1; i < n; i++) {
+      const q = sp.pts[i];
+      const si = i * DS;
+      if (exitS < 0) {
+        let dp = Infinity;
+        for (let k = -80; k <= 80; k += 2) {
+          let j = idx + k;
+          if (parent.closed) j = (j % pn + pn) % pn;
+          else if (j < 0 || j >= pn) continue;
+          const d = dist(q, parent.pts[j]);
+          if (d < dp) dp = d;
+        }
+        if (dp < pEnv * 0.98) {
+          if (si > maxPeel) return null;
+          if (dp < maxDp - 3 && dp < (parent.hw[idx] + hw[i]) * 1.5) return null;
+          maxDp = Math.max(maxDp, dp);
+          continue;
+        }
+        exitS = si;
+      }
+      const ramp = Math.min(1, 0.15 + (si - exitS) / rampLen);
+      if (field.dist(q) < env[i] * ramp * 0.92) {
+        cut = i;
+        break;
+      }
+    }
+    if (exitS < 0) return null;
+    if (cut < n) {
+      if (kind === "scroll") return null;
+      if (cut < n * 0.6) return null;
+      sp = { pts: sp.pts.slice(0, cut), r: sp.r.slice(0, cut) };
+      env.length = cut;
+      hw.length = cut;
+      for (let i = 0; i < cut; i++) hw[i] = Math.max(0.6, hwStart * (1 - 0.85 * (i / (cut - 1))));
+    }
+    if (kind === "leaf" && sp.pts.length * DS < Math.max(r0 * 1.2, S.scale * 0.06)) return null;
+    return finalize({
+      id: -1,
+      gen,
+      kind,
+      pts: sp.pts,
+      hw,
+      env,
+      closed: false,
+      parent: parent.id,
+      parentIdx: idx,
+      pole: c,
+      b,
+      endR,
+      end: kind === "scroll" ? "eye" : "tip",
+      start: "open",
+      children: [],
+      sense: sigma
+    });
+  }
+
+  // src/hash.ts
+  var RibHash = class {
+    constructor(ribs, cell = 16) {
+      this.map = /* @__PURE__ */ new Map();
+      this.cell = cell;
+      this.ribs = ribs;
+      for (const r of ribs) {
+        for (let i = 0; i < r.pts.length; i += 2) {
+          const p = r.pts[i];
+          const k = this.key(Math.floor(p.x / cell), Math.floor(p.y / cell));
+          let a = this.map.get(k);
+          if (!a) this.map.set(k, a = []);
+          a.push({ x: p.x, y: p.y, rib: r.id, i, hw: r.hw[i] });
+        }
+      }
+    }
+    key(i, j) {
+      return (i + 4096) * 8192 + (j + 4096);
+    }
+    /**
+     * Distance from q to the nearest stem surface, ignoring samples of rib
+     * `self` within arc window `win` of arc position `s`.
+     * Searches up to radius maxR (returns maxR if nothing closer).
+     */
+    nearest(q, self, s, win, maxR) {
+      const c = this.cell;
+      const ci = Math.floor(q.x / c), cj = Math.floor(q.y / c);
+      const R = Math.ceil(maxR / c);
+      let best = maxR;
+      const selfRib = self >= 0 ? this.ribs[self] : null;
+      for (let ring = 0; ring <= R; ring++) {
+        if ((ring - 1) * c > best) break;
+        for (let dj = -ring; dj <= ring; dj++) {
+          for (let di = -ring; di <= ring; di++) {
+            if (Math.max(Math.abs(di), Math.abs(dj)) !== ring) continue;
+            const a = this.map.get(this.key(ci + di, cj + dj));
+            if (!a) continue;
+            for (const e of a) {
+              if (selfRib && e.rib === self) {
+                let ds = Math.abs(selfRib.s[e.i] - s);
+                if (selfRib.closed) ds = Math.min(ds, selfRib.length - ds);
+                if (ds < win) continue;
+              }
+              const d = Math.hypot(e.x - q.x, e.y - q.y) - e.hw;
+              if (d < best) best = d;
+            }
+          }
+        }
+      }
+      return best;
+    }
+  };
+
+  // src/foliage.ts
+  var DEG = Math.PI / 180;
+  function buildFoliage(S, P2) {
+    const ctx = {
+      P: P2,
+      S,
+      rng: new Rng(P2.seed + "|foliage"),
+      hash: new RibHash(S.ribs),
+      out: [],
+      minLobe: Math.max(3, S.scale * 9e-3),
+      ext: /* @__PURE__ */ new Map()
+    };
+    for (const r of S.ribs) ctx.ext.set(r.id, computeExtents(ctx, r));
+    const order = S.ribs.slice().sort((a, b) => b.gen - a.gen || b.id - a.id);
+    for (const r of order) {
+      drawLobes(ctx, r);
+      drawRib(ctx, r);
+      drawTerminal(ctx, r);
+      if (P2.sheaths) for (const ci of r.children) drawSheath(ctx, r, ci, 1);
+      if (r.start === "root") drawSheath(ctx, r, 0, 1.9);
+    }
+    return ctx.out;
+  }
+  function lobeCap(ctx, r) {
+    const base = ctx.S.envCap0 * mix(1, 1.6, ctx.P.lobeSize);
+    return base * Math.pow(0.86, r.gen) * (r.kind === "leaf" ? 0.85 : 1);
+  }
+  function sideShare(ctx, r, i, side) {
+    const k = r.kap[i] * side;
+    const strength = clamp(Math.abs(r.kap[i]) * ctx.S.scale * 0.25, 0, 1);
+    const a = ctx.P.asymmetry * strength;
+    return k > 0 ? 0.5 - 0.12 * a : 0.5 + 0.2 * a;
+  }
+  function computeExtents(ctx, r) {
+    const n = r.pts.length;
+    const pos = new Array(n).fill(0), neg = new Array(n).fill(0);
+    const cap = lobeCap(ctx, r) * 1.1;
+    const B = ctx.S.boundary;
+    for (let i = 0; i < n; i += 2) {
+      for (const side of [1, -1]) {
+        const nn = mul(r.nrm[i], side);
+        const hw = r.hw[i];
+        const kap = r.kap[i];
+        const concave = kap * side > 0;
+        const R = Math.abs(kap) > 1e-6 ? 1 / Math.abs(kap) : Infinity;
+        const f2 = sideShare(ctx, r, i, side);
+        const kOther = f2 / (1 - f2);
+        const win = clamp(2.5 * (hw + cap), 24, Math.max(24, Math.PI * R * 0.85));
+        let e = 0;
+        for (let t = 1.5; t <= cap; t += 1.5) {
+          if (concave && hw + t > R * 0.85) break;
+          const q = add(r.pts[i], mul(nn, hw + t));
+          const dO = ctx.hash.nearest(q, r.id, r.s[i], win, cap * 2 + 4);
+          const dB = B.bdist(q);
+          if (t > kOther * dO || t > 6 * dB) break;
+          e = t;
+        }
+        (side > 0 ? pos : neg)[i] = e;
+      }
+    }
+    for (let i = 1; i < n; i += 2) {
+      const j = Math.min(n - 1, i + 1);
+      pos[i] = Math.min(pos[i - 1], pos[j]);
+      neg[i] = Math.min(neg[i - 1], neg[j]);
+    }
+    return { pos: smoothMin(pos, 3, r.closed), neg: smoothMin(neg, 3, r.closed) };
+  }
+  function smoothMin(a, k, closed) {
+    const n = a.length;
+    const m = a.map((_, i) => {
+      let mn = Infinity;
+      for (let d = -k; d <= k; d++) {
+        let j = i + d;
+        if (closed) j = (j % n + n) % n;
+        else if (j < 0 || j >= n) continue;
+        mn = Math.min(mn, a[j]);
+      }
+      return mn;
+    });
+    return m.map((_, i) => {
+      let s = 0, c = 0;
+      for (let d = -k; d <= k; d++) {
+        let j = i + d;
+        if (closed) j = (j % n + n) % n;
+        else if (j < 0 || j >= n) continue;
+        s += m[j];
+        c++;
+      }
+      return s / c;
+    });
+  }
+  function extAt(ctx, r, side, s) {
+    const e = ctx.ext.get(r.id);
+    return sampleArr(r, side > 0 ? e.pos : e.neg, s);
+  }
+  function mapper(r, side, s0) {
+    return (pt) => {
+      const s = s0 + pt.x;
+      const f2 = frameAt(r, s);
+      const hw = sampleArr(r, r.hw, s);
+      const kap = sampleArr(r, r.kap, s) * side;
+      let y = hw * 0.55 + pt.y;
+      if (kap > 1e-6) {
+        const R = 1 / kap * 0.9;
+        y = R * Math.tanh(y / R);
+      }
+      return add(f2.p, mul(f2.n, side * y));
+    };
+  }
+  function lobeFlat(ctx, L) {
+    const { P: P2, rng } = ctx;
+    const J = P2.jitter;
+    const { h, w, alpha, k } = L;
+    const spread = mix(55, 105, Math.min(1, (k - 1) / 4)) * L.fan * DEG * rng.jit(1, 0.12 * J);
+    const backA = spread * 0.58, frontA = spread * 0.42;
+    const curlAng = mix(5, 60, P2.curl) * DEG * L.curl;
+    const pnt = mix(0.25, 0.97, P2.pointed);
+    const depth = mix(0.55, 0.85, P2.pointed);
+    const phi = [], len2 = [];
+    for (let j = 0; j < k; j++) {
+      const u = k === 1 ? 1 : j / (k - 1);
+      phi.push(k === 1 ? alpha : alpha + backA - u * spread);
+      len2.push(mix(0.55, 1, Math.pow(u, 0.9)) * rng.jit(1, 0.1 * J));
+    }
+    const ax = fromAngle(alpha);
+    const qd = 0.5, rpU = 0.17, rfU = 0.5;
+    let ymaxU = 0;
+    for (let j = 0; j < k; j++) ymaxU = Math.max(ymaxU, qd * Math.sin(alpha) + (rpU + rfU * len2[j]) * Math.sin(Math.max(phi[j], 0.15)));
+    const ell = h / Math.max(0.25, ymaxU);
+    const M = v(0.4 * w, 0);
+    const Q = add(M, mul(ax, qd * ell));
+    const rp = rpU * ell, rf = rfU * ell;
+    const T = [], dirs = [];
+    for (let j = 0; j < k; j++) {
+      const u = k === 1 ? 1 : j / (k - 1);
+      const bend = curlAng * (0.35 + 0.65 * u);
+      const base = add(Q, fromAngle(phi[j], rp));
+      const tip = add(base, fromAngle(phi[j] - bend * 0.5, rf * len2[j]));
+      T.push(tip);
+      dirs.push(phi[j] - bend);
+    }
+    const arrive = (j) => fromAngle(dirs[j] - (1 - pnt) * 90 * DEG);
+    const leave = (j) => fromAngle(dirs[j] + Math.PI + (1 - pnt) * 90 * DEG);
+    const Rb = v(0, 0), Rf = v(w, 0);
+    const pts = [];
+    const push = (seg) => {
+      if (pts.length) seg = seg.slice(1);
+      pts.push(...seg);
+    };
+    const backDir = norm(rot(norm(sub(T[0], Rb)), 30 * DEG));
+    push(hermite(Rb, backDir, T[0], arrive(0), 0.5, 0.4, 16));
+    for (let j = 0; j < k - 1; j++) {
+      const pm = (phi[j] + phi[j + 1]) / 2 - curlAng * 0.2;
+      const rs = rp + rf * Math.min(len2[j], len2[j + 1]) * (1 - depth);
+      const Sj = add(Q, fromAngle(pm, rs));
+      const into = fromAngle(pm + Math.PI);
+      const sd = fromAngle(pm - 90 * DEG);
+      const a = norm(add(mul(into, 0.75), mul(sd, 0.25 + (1 - pnt) * 0.5)));
+      const b2 = norm(add(mul(into, -0.75), mul(sd, 0.25 + (1 - pnt) * 0.5)));
+      push(hermite(T[j], leave(j), Sj, a, 0.38, 0.25, 9));
+      push(hermite(Sj, b2, T[j + 1], arrive(j + 1), 0.25, 0.45, 9));
+    }
+    const fd = fromAngle(-95 * DEG);
+    push(hermite(T[k - 1], leave(k - 1), Rf, fd, 0.45, 0.5, 18));
+    const veins = [];
+    const vein = P2.veins;
+    if (vein > 0.05 && h > ctx.minLobe * 3.5) {
+      const tipF = T[k - 1];
+      const a0 = v(M.x + 0.08 * w, 0.04 * h);
+      const fingerBase = add(Q, fromAngle(phi[k - 1], rp));
+      const end = add(fingerBase, mul(sub(tipF, fingerBase), 0.72));
+      veins.push(hermite(a0, norm(sub(Q, a0)), end, fromAngle(dirs[k - 1]), 0.45, 0.4, 16));
+      if (vein > 0.5 && k > 1) {
+        const off = mul(perp(norm(sub(end, a0))), 0.055 * h);
+        veins.push(hermite(
+          add(a0, mul(off, 0.6)),
+          norm(sub(Q, a0)),
+          add(add(fingerBase, mul(sub(tipF, fingerBase), 0.35)), off),
+          fromAngle(dirs[k - 1]),
+          0.45,
+          0.4,
+          12
+        ));
+      }
+      if (vein > 0.3) {
+        for (let j = 0; j < k - 1; j++) {
+          const fb = add(Q, fromAngle(phi[j], rp * 0.55));
+          const e = add(add(Q, fromAngle(phi[j], rp)), mul(sub(T[j], add(Q, fromAngle(phi[j], rp))), 0.6));
+          veins.push(hermite(fb, fromAngle(phi[j]), e, fromAngle(dirs[j]), 0.4, 0.4, 8));
+        }
+      }
+    }
+    let xmax = 0;
+    for (const p of pts) xmax = Math.max(xmax, p.x);
+    return { outline: pts, veins, eye: null, front: Rf, h, xmax };
+  }
+  function drawLobes(ctx, r) {
+    const { P: P2, rng } = ctx;
+    const cap = lobeCap(ctx, r);
+    const J = P2.jitter;
+    for (const side of [1, -1]) {
+      const lobes = [];
+      let s = r.start === "open" && !r.closed ? Math.max(r.hw[0] * 2, 4) : 0;
+      if (r.start === "root") s = Math.min(r.length * 0.08, ctx.S.envCap0 * 1.2);
+      let sEnd = r.length;
+      if (r.end === "tip") sEnd = r.length - Math.max(4, r.env[r.pts.length - 1] * 1);
+      if (r.end === "eye") sEnd = r.length - Math.max(8, r.endR * (P2.terminal === "rosette" ? 1.1 : 1.5));
+      if (r.closed) sEnd = r.length + s;
+      if (side < 0) s += rng.range(0.2, 0.6) * Math.min(cap, extAt(ctx, r, side, s) + 1) * 2;
+      let guard = 0;
+      const nLobes = clamp(Math.round(mix(2.5, 5.4, P2.lobeDensity) + rng.range(-0.5, 0.5)), 2, 6);
+      while (s < sEnd && guard++ < 200) {
+        let H = Math.min(cap, extAt(ctx, r, side, s + 4));
+        let acc = 0;
+        for (let q = 0; q < 5; q++) acc += extAt(ctx, r, side, s + (q + 0.5) * Math.max(H, 6) * 0.8);
+        H = Math.min(cap, Math.max(H, acc / 5));
+        H *= rng.jit(1, 0.12 * J);
+        if (H < ctx.minLobe) {
+          s += 4;
+          continue;
+        }
+        const m = H < ctx.minLobe * 3 ? 2 : nLobes;
+        let sj = s;
+        let placed = 0;
+        for (let j = 0; j < m; j++) {
+          const u = m === 1 ? 1 : j / (m - 1);
+          const isTip = j === m - 1;
+          const prof = isTip ? 0.95 : mix(0.55, 1, Math.sin(Math.PI * 0.5 * (j + 1) / m));
+          let h = H * prof;
+          h = Math.min(h, extAt(ctx, r, side, sj + h * 0.6) * 0.98, extAt(ctx, r, side, sj + h * 1.3) * 1.1);
+          if (h < ctx.minLobe) break;
+          const w = h * mix(0.6, 0.38, P2.lobeDensity) * (isTip ? 0.9 : 1) * rng.jit(1, 0.08 * J);
+          if (sj + w * 0.5 > sEnd) break;
+          const concave = sampleArr(r, r.kap, sj) * side > 0;
+          let alpha = mix(mix(75, 50, u), mix(38, 14, u), P2.sweep) * rng.jit(1, 0.08 * J);
+          if (isTip) alpha *= 0.8;
+          if (concave) alpha *= 0.85;
+          let k = Math.round(P2.fingers + (isTip ? 1 : 0) + rng.range(-0.6, 0.4) * J);
+          if (h < ctx.minLobe * 4) k = Math.min(k, 3);
+          if (h < ctx.minLobe * 2.5) k = Math.min(k, 2);
+          k = clamp(k, 1, 7);
+          const flat = lobeFlat(ctx, { h, w, alpha: alpha * DEG, k, curl: isTip ? 1.5 : 0.7 + 0.3 * u, fan: isTip ? 0.85 : 1 });
+          lobes.push({ s: sj, flat, eye: !isTip });
+          placed++;
+          sj += Math.max(w, flat.xmax * mix(0.7, 0.42, P2.lobeDensity)) * (isTip ? 1 : 0.85);
+        }
+        s = placed ? sj + H * 0.15 : s + 4;
+      }
+      for (let i = lobes.length - 1; i >= 0; i--) {
+        const { s: s0, flat, eye } = lobes[i];
+        const m = mapper(r, side, s0);
+        ctx.out.push({ paths: [flat.outline.map(m)], closed: true, fill: "paper", w: 1 });
+        for (const vn of flat.veins) ctx.out.push({ paths: [vn.map(m)], closed: false, fill: "none", w: 0.55 });
+        if (eye && P2.eyes > 0.02 && i + 1 < lobes.length && flat.h > ctx.minLobe * 3.5) {
+          ctx.out.push({ paths: [lobeEye(flat, P2.eyes).map(m)], closed: true, fill: "ink", w: 0.5 });
+        }
+      }
+    }
+  }
+  function lobeEye(fl, size) {
+    const h = fl.h, Rf = fl.front;
+    const re = Math.max(0.7, h * mix(0.025, 0.075, size));
+    const c = v(Rf.x + re * 0.2, 0.1 * h + re);
+    const tipA = 70 * DEG;
+    const tip = add(c, fromAngle(tipA, re * 3.6));
+    const e = [];
+    e.push(...hermite(tip, fromAngle(tipA + Math.PI), add(c, fromAngle(tipA + Math.PI / 2, re)), fromAngle(tipA + Math.PI), 0.4, 0.3, 8));
+    for (let a = 1; a < 12; a++) e.push(add(c, fromAngle(tipA + Math.PI / 2 + a / 12 * Math.PI, re)));
+    const last = add(c, fromAngle(tipA - Math.PI / 2, re));
+    e.push(...hermite(last, fromAngle(tipA), tip, fromAngle(tipA + Math.PI), 0.3, 0.4, 8));
+    return e;
+  }
+  function drawRib(ctx, r) {
+    const { P: P2 } = ctx;
+    const n = r.pts.length;
+    const L = [], Rr = [];
+    for (let i = 0; i < n; i++) {
+      let hw = r.hw[i];
+      if (r.start === "root") hw *= 1 + 0.5 * Math.exp(-(i * DS) / (r.hw[0] * 4));
+      L.push(add(r.pts[i], mul(r.nrm[i], hw)));
+      Rr.push(add(r.pts[i], mul(r.nrm[i], -hw)));
+    }
+    if (r.closed) {
+      ctx.out.push({ paths: [L, Rr], closed: true, fill: "paper", w: 1 });
+    } else {
+      const end = r.pts[n - 1], t = r.tan[n - 1], hwE = r.hw[n - 1];
+      const cap = [];
+      for (let a = 1; a < 8; a++) {
+        const ang = -Math.PI / 2 + a / 8 * Math.PI;
+        cap.push(add(end, add(mul(t, Math.cos(ang) * hwE * (r.end === "tip" ? 2.5 : 1)), mul(r.nrm[n - 1], -Math.sin(ang) * hwE))));
+      }
+      const poly = [...L, ...cap, ...Rr.reverse()];
+      ctx.out.push({ paths: [poly], closed: true, fill: "paper", w: 1 });
+    }
+    const minHw = 2.6;
+    if (P2.flutes) {
+      for (const side of [1, -1]) {
+        const seg = [];
+        for (let i = 0; i < n; i++) {
+          if (r.hw[i] < minHw || !r.closed && (i < 4 || i > n - 4)) {
+            if (seg.length > 6) ctx.out.push({ paths: [seg.slice()], closed: false, fill: "none", w: 0.5 });
+            seg.length = 0;
+            continue;
+          }
+          seg.push(add(r.pts[i], mul(r.nrm[i], side * r.hw[i] * (P2.beads ? 0.5 : 0.3))));
+        }
+        if (seg.length > 6) ctx.out.push({ paths: [seg], closed: r.closed && seg.length === n, fill: "none", w: 0.5 });
+      }
+    }
+    if (P2.beads && r.gen <= 1 && r.kind !== "leaf") {
+      let s = r.hw[0] * 3;
+      const sEnd = r.closed ? r.length : r.length * 0.9;
+      while (s < sEnd) {
+        const f2 = frameAt(r, s);
+        const hw = sampleArr(r, r.hw, s);
+        if (hw < 3) break;
+        const rx = hw * 0.55, ry = hw * 0.26;
+        const e = [];
+        for (let a = 0; a < 16; a++) {
+          const ang = a / 16 * Math.PI * 2;
+          e.push(add(f2.p, add(mul(f2.t, Math.cos(ang) * rx), mul(f2.n, Math.sin(ang) * ry))));
+        }
+        ctx.out.push({ paths: [e], closed: true, fill: "none", w: 0.5 });
+        s += hw * 2.1;
+      }
+    }
+  }
+  function drawTerminal(ctx, r) {
+    const { P: P2, rng } = ctx;
+    const n = r.pts.length;
+    if (r.closed || n < 3) return;
+    const end = r.pts[n - 1], t = r.tan[n - 1];
+    if (r.end === "tip") {
+      const size = Math.max(ctx.minLobe * 1.5, Math.min(r.env[n - 1] * 1.6, lobeCap(ctx, r) * 0.7));
+      drawTipFan(ctx, end, t, r.nrm[n - 1], size, r.sense, r.hw[n - 1]);
+      return;
+    }
+    if (r.end !== "eye" || !r.pole) return;
+    const hwE = r.hw[n - 1];
+    if (P2.terminal === "rosette") {
+      const Rr = dist(end, r.pole) + hwE * 0.6;
+      drawRosette(ctx, r.pole, Rr, rng.int(5, 8), rng.range(0, Math.PI * 2));
+    } else if (P2.terminal === "eye") {
+      const c = add(end, mul(r.nrm[n - 1], 0));
+      const rr = Math.max(hwE * 2, 2.5);
+      ctx.out.push({ paths: [circle(c, rr)], closed: true, fill: "paper", w: 1 });
+      ctx.out.push({ paths: [circle(c, rr * 0.45)], closed: true, fill: "none", w: 0.6 });
+    } else {
+      const size = Math.max(ctx.minLobe * 2, dist(end, r.pole) * 1.3);
+      drawTipFan(ctx, end, t, r.nrm[n - 1], size, r.sense, hwE);
+    }
+  }
+  function circle(c, r, n = 24) {
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(add(c, fromAngle(i / n * Math.PI * 2, r)));
+    return out;
+  }
+  function drawRosette(ctx, c, R, np, a0) {
+    const { P: P2 } = ctx;
+    for (let layer = 0; layer < 2; layer++) {
+      const Rl = layer === 0 ? R : R * 0.62;
+      const off = layer === 0 ? a0 : a0 + Math.PI / np;
+      for (let i = 0; i < np; i++) {
+        const a = off + i / np * Math.PI * 2;
+        const halfW = Math.PI / np * 0.95;
+        const base1 = add(c, fromAngle(a - halfW * 0.5, Rl * 0.2));
+        const base2 = add(c, fromAngle(a + halfW * 0.5, Rl * 0.2));
+        const tip = add(c, fromAngle(a + mix(0, 0.25, P2.curl), Rl));
+        const td = fromAngle(a + mix(0, 0.25, P2.curl));
+        const pnt = mix(0.2, 0.8, P2.pointed);
+        const petal = [
+          ...hermite(base1, fromAngle(a - halfW * 1.3), tip, fromAngle(a + (1 - pnt) * 1.2), 0.6, 0.35, 10),
+          ...hermite(tip, fromAngle(a + Math.PI - (1 - pnt) * 1.2), base2, fromAngle(a + Math.PI + halfW * 1.3), 0.35, 0.6, 10).slice(1)
+        ];
+        ctx.out.push({ paths: [petal], closed: true, fill: "paper", w: layer === 0 ? 1 : 0.8 });
+        if (layer === 0 && P2.veins > 0.3) {
+          ctx.out.push({ paths: [[add(c, fromAngle(a, Rl * 0.3)), add(c, fromAngle(a + 0.05, Rl * 0.75))]], closed: false, fill: "none", w: 0.5 });
+        }
+      }
+    }
+    ctx.out.push({ paths: [circle(c, R * 0.22)], closed: true, fill: "paper", w: 0.9 });
+    ctx.out.push({ paths: [circle(c, R * 0.09, 12)], closed: true, fill: "ink", w: 0.5 });
+  }
+  function drawTipFan(ctx, base, t, n, size, sense, hw) {
+    const { P: P2 } = ctx;
+    const curl = mix(0.1, 0.9, P2.curl) * sense;
+    const toW = (p) => add(base, add(mul(t, p.x), mul(n, p.y)));
+    const fingers = clamp(Math.round(P2.fingers), 2, 5);
+    const pts = [];
+    const w0 = Math.max(hw * 1.2, size * 0.22);
+    const startL = v(-size * 0.25, w0), startR = v(-size * 0.25, -w0);
+    const tips = [], dirs = [];
+    const spread = 95 * DEG;
+    for (let j = 0; j <= fingers; j++) {
+      const u = j / fingers;
+      const a = spread / 2 - u * spread + curl * 0.6;
+      const lenF = size * mix(0.65, 1, 1 - Math.abs(u - 0.5) * 1.6) * (1 + 0.15 * Math.sin(a) * sense);
+      tips.push(add(v(size * 0.05, 0), fromAngle(a, lenF)));
+      dirs.push(a + curl * 0.9);
+    }
+    const pnt = mix(0.3, 0.97, P2.pointed);
+    const arrive = (j) => fromAngle(dirs[j] - (1 - pnt) * Math.PI / 2);
+    const leave = (j) => fromAngle(dirs[j] + Math.PI + (1 - pnt) * Math.PI / 2);
+    const push = (seg) => {
+      if (pts.length) seg = seg.slice(1);
+      pts.push(...seg);
+    };
+    push(hermite(startL, fromAngle(70 * DEG), tips[0], arrive(0), 0.45, 0.35, 12));
+    for (let j = 0; j < fingers; j++) {
+      const am = (Math.atan2(tips[j].y, tips[j].x) + Math.atan2(tips[j + 1].y, tips[j + 1].x)) / 2;
+      const sj = fromAngle(am, size * 0.5);
+      const sd = fromAngle(am - Math.PI / 2);
+      push(hermite(tips[j], leave(j), sj, sd, 0.4, 0.3, 8));
+      push(hermite(sj, sd, tips[j + 1], arrive(j + 1), 0.3, 0.4, 8));
+    }
+    push(hermite(tips[fingers], leave(fingers), startR, fromAngle(-110 * DEG + Math.PI), 0.35, 0.45, 12));
+    ctx.out.push({ paths: [pts.map(toW)], closed: true, fill: "paper", w: 1 });
+    if (P2.veins > 0.1) {
+      const mid = Math.floor(fingers / 2);
+      for (let j = 0; j <= fingers; j++) {
+        if (P2.veins < 0.4 && j !== mid) continue;
+        const tp = tips[j];
+        const a = v(-size * 0.1, 0);
+        ctx.out.push({ paths: [hermite(a, v(1, 0), mul(tp, 0.7), norm(tp), 0.4, 0.4, 8).map(toW)], closed: false, fill: "none", w: 0.5 });
+      }
+    }
+  }
+  function drawSheath(ctx, r, i, scale) {
+    const { P: P2 } = ctx;
+    const hw = Math.max(r.hw[i], 1.5);
+    const s0 = r.s[i];
+    const reach = Math.max(hw * 2.2, ctx.minLobe * 1.6) * scale + (scale > 1 ? ctx.S.envCap0 * 0.25 : 0);
+    const span = reach * 0.75;
+    const k = clamp(Math.round(P2.fingers), 2, 4);
+    const back = s0 - reach * 0.55;
+    for (const side of [-1, 1]) {
+      const m0 = mapper(r, side, back);
+      const flat = lobeFlat(ctx, { h: reach, w: span, alpha: mix(58, 34, P2.sweep) * DEG, k, curl: 0.9, fan: 0.9 });
+      const drop = (p) => v(p.x, p.y - hw * 1.25 * Math.max(0, 1 - p.y / (reach * 0.35)));
+      const m = (p) => m0(drop(p));
+      ctx.out.push({ paths: [flat.outline.map(m)], closed: true, fill: "paper", w: 1 });
+      for (const vn of flat.veins) ctx.out.push({ paths: [vn.map(m)], closed: false, fill: "none", w: 0.5 });
+    }
+  }
+
+  // src/render.ts
+  var f = (n) => (Math.round(n * 10) / 10).toString();
+  function pathD(paths, closed) {
+    let d = "";
+    for (const p of paths) {
+      if (p.length < 2) continue;
+      d += "M" + f(p[0].x) + " " + f(p[0].y);
+      for (let i = 1; i < p.length; i++) d += "L" + f(p[i].x) + " " + f(p[i].y);
+      if (closed) d += "Z";
+    }
+    return d;
+  }
+  function renderSVG(P2, region, shapes, opts, debug) {
+    const { paper, ink } = opts;
+    const lw = P2.line;
+    const parts = [];
+    parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${P2.width} ${P2.height}" width="${P2.width}" height="${P2.height}">`);
+    parts.push(`<rect width="100%" height="100%" fill="${paper}"/>`);
+    parts.push(`<defs><clipPath id="clip"><path clip-rule="evenodd" d="${pathD([region.outer, ...region.inner ? [region.inner.slice().reverse()] : []], true)}"/></clipPath></defs>`);
+    parts.push(`<g clip-path="url(#clip)" stroke="${ink}" stroke-linejoin="round" stroke-linecap="round" fill="none">`);
+    for (const s of shapes) {
+      const fill = s.fill === "paper" ? paper : s.fill === "ink" ? ink : "none";
+      const rule = s.paths.length > 1 ? ' fill-rule="evenodd"' : "";
+      parts.push(`<path d="${pathD(s.paths, s.closed)}" fill="${fill}"${rule} stroke-width="${Math.round(lw * s.w * 100) / 100}"/>`);
+    }
+    parts.push("</g>");
+    if (P2.frame) {
+      for (const fr of region.frame) parts.push(`<path d="${pathD([fr], true)}" fill="none" stroke="${ink}" stroke-width="${Math.round(lw * 1.6 * 100) / 100}"/>`);
+    }
+    if (debug) parts.push(debug);
+    parts.push("</svg>");
+    return parts.join("\n");
+  }
+
+  // src/generate.ts
+  function generate(P2, opts = {}) {
+    const t0 = performance.now();
+    const S = buildStructure(P2);
+    let shapes = buildFoliage(S, P2);
+    let region = S.region;
+    if (P2.mode === "fill" && P2.symmetry && S.region.axisX != null) {
+      const ax = S.region.axisX;
+      const mirrored = shapes.map((s) => ({ ...s, paths: s.paths.map((p) => p.map((q) => v(2 * ax - q.x, q.y))) }));
+      shapes = [...mirrored, ...shapes];
+      region = makeRegion({ ...P2, symmetry: false });
+    }
+    let debug = "";
+    if (opts.debug) {
+      debug = S.ribs.map((r) => `<path d="M${r.pts.map((p) => p.x.toFixed(1) + " " + p.y.toFixed(1)).join("L")}" fill="none" stroke="red" stroke-width="0.6"/>`).join("");
+    }
+    const svg = renderSVG(P2, region, shapes, { paper: opts.paper ?? "#fbf8f1", ink: opts.ink ?? "#1d1a16" }, debug);
+    return { svg, ms: performance.now() - t0, ribs: S.ribs.length, shapes: shapes.length };
+  }
+
+  // src/main.ts
+  var GROUPS = [
+    {
+      title: "Layout",
+      ctls: [
+        { key: "mode", label: "Mode", kind: "select", options: [["fill", "Fill an area"], ["border", "Follow a path (border)"]] },
+        { key: "shape", label: "Shape", kind: "select", options: [["rect", "Rectangle"], ["ellipse", "Oval"], ["shield", "Shield"], ["frieze", "Straight band (border only)"]] },
+        { key: "width", label: "Width", kind: "range", min: 300, max: 1800, step: 10 },
+        { key: "height", label: "Height", kind: "range", min: 200, max: 1800, step: 10 },
+        { key: "frame", label: "Draw frame", kind: "check" }
+      ]
+    },
+    {
+      title: "Fill area",
+      show: (p) => p.mode === "fill",
+      ctls: [
+        { key: "origin", label: "Stem springs from", kind: "select", options: [["bottom-left", "Bottom left"], ["bottom", "Bottom centre"], ["left", "Left side"], ["top-left", "Top left"], ["center", "Centre (S-scroll)"]] },
+        { key: "symmetry", label: "Mirror symmetry", kind: "check", hint: "Grow the left half and mirror it, from a central calyx" },
+        { key: "scrollSize", label: "Main scroll size", kind: "range", min: 0, max: 1, step: 0.01 }
+      ]
+    },
+    {
+      title: "Border path",
+      show: (p) => p.mode === "border",
+      ctls: [
+        { key: "band", label: "Band width", kind: "range", min: 60, max: 400, step: 5 },
+        { key: "corner", label: "Corner roundness", kind: "range", min: 0, max: 1, step: 0.01 },
+        { key: "waves", label: "Wave length", kind: "range", min: 0, max: 1, step: 0.01 },
+        { key: "amplitude", label: "Wave height", kind: "range", min: 0, max: 1, step: 0.01 },
+        { key: "reverse", label: "Reverse flow", kind: "check" }
+      ]
+    },
+    {
+      title: "Scrolls",
+      ctls: [
+        { key: "tightness", label: "Spiral tightness", kind: "range", min: 0, max: 1, step: 0.01 },
+        { key: "branching", label: "Branching", kind: "range", min: 0, max: 1, step: 0.01, hint: "How finely scrolls subdivide the space" },
+        { key: "leafiness", label: "Free leaves", kind: "range", min: 0, max: 1, step: 0.01, hint: "Leaves that peel off to fill the gaps" },
+        { key: "stemWidth", label: "Stem thickness", kind: "range", min: 2, max: 30, step: 0.5 },
+        { key: "terminal", label: "Scroll ends in", kind: "select", options: [["rosette", "Rosette"], ["eye", "Round eye"], ["leaf", "Curled leaf"]] },
+        { key: "sheaths", label: "Sheaths at branches", kind: "check" }
+      ]
+    },
+    {
+      title: "Leaves",
+      ctls: [
+        { key: "lobeSize", label: "Lobe size", kind: "range", min: 0, max: 1, step: 0.01 },
+        { key: "lobeDensity", label: "Lobe density", kind: "range", min: 0, max: 1, step: 0.01 },
+        { key: "fingers", label: "Fingers per lobe", kind: "range", min: 1, max: 6, step: 1 },
+        { key: "pointed", label: "Pointedness", kind: "range", min: 0, max: 1, step: 0.01 },
+        { key: "sweep", label: "Forward sweep", kind: "range", min: 0, max: 1, step: 0.01 },
+        { key: "curl", label: "Curl", kind: "range", min: 0, max: 1, step: 0.01 },
+        { key: "asymmetry", label: "Outer-side bias", kind: "range", min: 0, max: 1, step: 0.01 },
+        { key: "eyes", label: "Eye size", kind: "range", min: 0, max: 1, step: 0.01 }
+      ]
+    },
+    {
+      title: "Drawing",
+      ctls: [
+        { key: "veins", label: "Veins & pipes", kind: "range", min: 0, max: 1, step: 0.01 },
+        { key: "flutes", label: "Fluted stems", kind: "check" },
+        { key: "beads", label: "Beaded stems", kind: "check" },
+        { key: "line", label: "Line weight", kind: "range", min: 0.4, max: 4, step: 0.05 },
+        { key: "jitter", label: "Irregularity", kind: "range", min: 0, max: 1, step: 0.01 }
+      ]
+    }
+  ];
+  var P = { ...DEFAULTS, seed: newSeed() };
+  var $ = (id) => document.getElementById(id);
+  var lastSVG = "";
+  var pending = 0;
+  function fmt(c, val) {
+    if (c.kind !== "range") return "";
+    const n = val;
+    return c.step >= 1 ? String(Math.round(n)) : n.toFixed(2);
+  }
+  function buildControls() {
+    const host = $("controls");
+    host.innerHTML = "";
+    for (const g of GROUPS) {
+      const sec = document.createElement("section");
+      sec.className = "group";
+      sec.dataset.title = g.title;
+      sec.innerHTML = `<h3>${g.title}</h3>`;
+      for (const c of g.ctls) {
+        const row = document.createElement("label");
+        row.className = "row " + c.kind;
+        if (c.hint) row.title = c.hint;
+        const val = P[c.key];
+        if (c.kind === "range") {
+          row.innerHTML = `<span class="lbl">${c.label}</span><input type="range" min="${c.min}" max="${c.max}" step="${c.step}" value="${val}"><output>${fmt(c, val)}</output>`;
+          const inp = row.querySelector("input"), out = row.querySelector("output");
+          inp.addEventListener("input", () => {
+            P[c.key] = parseFloat(inp.value);
+            out.textContent = fmt(c, P[c.key]);
+            schedule();
+          });
+        } else if (c.kind === "select") {
+          row.innerHTML = `<span class="lbl">${c.label}</span><select>${c.options.map(([v2, t]) => `<option value="${v2}"${v2 === val ? " selected" : ""}>${t}</option>`).join("")}</select>`;
+          const sel = row.querySelector("select");
+          sel.addEventListener("change", () => {
+            P[c.key] = sel.value;
+            refreshVisibility();
+            schedule();
+          });
+        } else {
+          row.innerHTML = `<input type="checkbox"${val ? " checked" : ""}><span class="lbl">${c.label}</span>`;
+          const cb = row.querySelector("input");
+          cb.addEventListener("change", () => {
+            P[c.key] = cb.checked;
+            schedule();
+          });
+        }
+        sec.appendChild(row);
+      }
+      host.appendChild(sec);
+    }
+    refreshVisibility();
+  }
+  function refreshVisibility() {
+    document.querySelectorAll("section.group").forEach((sec) => {
+      const g = GROUPS.find((x) => x.title === sec.dataset.title);
+      sec.style.display = g?.show && !g.show(P) ? "none" : "";
+    });
+  }
+  function schedule() {
+    cancelAnimationFrame(pending);
+    pending = requestAnimationFrame(() => setTimeout(run, 0));
+    $("code").value = encodeParams(P);
+    $("status").textContent = "Generating\u2026";
+  }
+  function run() {
+    try {
+      const res = generate(P);
+      lastSVG = res.svg;
+      $("stage").innerHTML = res.svg;
+      $("status").textContent = `${res.ribs} stems \xB7 ${res.shapes} shapes \xB7 ${Math.round(res.ms)} ms`;
+    } catch (e) {
+      console.error(e);
+      $("status").textContent = "Error: " + e.message;
+    }
+    $("code").value = encodeParams(P);
+    $("seed").value = P.seed;
+    try {
+      history.replaceState(null, "", "#" + encodeParams(P));
+    } catch {
+    }
+  }
+  function download(name, blob) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 1e3);
+  }
+  function exportPNG() {
+    const img = new Image();
+    const scale = 3;
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = P.width * scale;
+      c.height = P.height * scale;
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob((b) => b && download(`acanthus-${P.seed}.png`, b), "image/png");
+    };
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(lastSVG);
+  }
+  function randomizeSettings() {
+    const r = new Rng(newSeed());
+    const keep = { mode: P.mode, shape: P.shape, width: P.width, height: P.height, band: P.band, frame: P.frame, line: P.line };
+    P = {
+      ...P,
+      seed: newSeed(),
+      tightness: r.range(0.2, 0.85),
+      scrollSize: r.range(0.4, 1),
+      branching: r.range(0.3, 0.9),
+      leafiness: r.range(0.3, 0.9),
+      stemWidth: r.range(5, 14),
+      lobeSize: r.range(0.3, 0.85),
+      lobeDensity: r.range(0.3, 0.8),
+      fingers: r.int(2, 5),
+      pointed: r.range(0.2, 0.95),
+      sweep: r.range(0.3, 0.9),
+      curl: r.range(0.2, 0.9),
+      asymmetry: r.range(0.2, 0.9),
+      eyes: r.range(0, 0.8),
+      veins: r.range(0.3, 1),
+      origin: r.pick(["bottom-left", "bottom", "left", "top-left", "center"]),
+      terminal: r.pick(["rosette", "eye", "leaf"]),
+      corner: r.range(0.2, 1),
+      waves: r.range(0.2, 0.8),
+      amplitude: r.range(0.3, 0.8),
+      ...keep
+    };
+    buildControls();
+    schedule();
+  }
+  function applyCode(code) {
+    const p = decodeParams(code);
+    if (!p) {
+      $("status").textContent = "That design code could not be read.";
+      return false;
+    }
+    P = p;
+    buildControls();
+    schedule();
+    return true;
+  }
+  function init() {
+    const hash = decodeURIComponent(location.hash.slice(1));
+    if (hash && decodeParams(hash)) P = decodeParams(hash);
+    buildControls();
+    $("newSeed").addEventListener("click", () => {
+      P.seed = newSeed();
+      schedule();
+    });
+    $("seed").addEventListener("change", () => {
+      P.seed = $("seed").value.trim() || newSeed();
+      schedule();
+    });
+    $("randomize").addEventListener("click", randomizeSettings);
+    $("reset").addEventListener("click", () => {
+      P = { ...DEFAULTS, seed: P.seed };
+      buildControls();
+      schedule();
+    });
+    $("copy").addEventListener("click", async () => {
+      const code = encodeParams(P);
+      try {
+        await navigator.clipboard.writeText(code);
+        $("status").textContent = "Design code copied.";
+      } catch {
+        $("code").select();
+        document.execCommand("copy");
+        $("status").textContent = "Design code copied.";
+      }
+    });
+    $("load").addEventListener("click", () => applyCode($("code").value));
+    $("code").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") applyCode($("code").value);
+    });
+    $("svg").addEventListener("click", () => download(`acanthus-${P.seed}.svg`, new Blob([lastSVG], { type: "image/svg+xml" })));
+    $("png").addEventListener("click", exportPNG);
+    run();
+  }
+  window.__acanthus = { generate, decodeParams, encodeParams, DEFAULTS, applyCode, get params() {
+    return P;
+  } };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();
+
+</script>
+</body>
+</html>
