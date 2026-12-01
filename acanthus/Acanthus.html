@@ -61,2249 +61,257 @@
   </main>
 </div>
 <script>
-"use strict";
-(() => {
-  // src/params.ts
-  var DEFAULTS = {
-    seed: "acanthus",
-    mode: "fill",
-    shape: "rect",
-    width: 700,
-    height: 1e3,
-    band: 150,
-    corner: 0.6,
-    origin: "bottom-left",
-    symmetry: false,
-    waves: 0.5,
-    amplitude: 0.6,
-    reverse: false,
-    tightness: 0.65,
-    scrollSize: 0.75,
-    branching: 0.55,
-    leafiness: 0.6,
-    stemWidth: 9,
-    lobeSize: 0.55,
-    lobeDensity: 0.55,
-    fingers: 3,
-    pointed: 0.35,
-    sweep: 0.6,
-    curl: 0.55,
-    asymmetry: 0.7,
-    eyes: 0.5,
-    veins: 0.6,
-    beads: true,
-    flutes: true,
-    terminal: "rosette",
-    sheaths: true,
-    jitter: 0.35,
-    line: 1.3,
-    frame: true
-  };
-  var KEYS = [
-    "seed",
-    "mode",
-    "shape",
-    "width",
-    "height",
-    "band",
-    "corner",
-    "origin",
-    "symmetry",
-    "waves",
-    "amplitude",
-    "reverse",
-    "tightness",
-    "scrollSize",
-    "branching",
-    "leafiness",
-    "stemWidth",
-    "lobeSize",
-    "lobeDensity",
-    "fingers",
-    "pointed",
-    "sweep",
-    "curl",
-    "asymmetry",
-    "eyes",
-    "veins",
-    "beads",
-    "flutes",
-    "terminal",
-    "sheaths",
-    "jitter",
-    "line",
-    "frame"
-  ];
-  var PREFIX = "ACN1-";
-  function b64urlEncode(s) {
-    const bytes = new TextEncoder().encode(s);
-    let bin = "";
-    bytes.forEach((b) => bin += String.fromCharCode(b));
-    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  }
-  function b64urlDecode(s) {
-    s = s.replace(/-/g, "+").replace(/_/g, "/");
-    while (s.length % 4) s += "=";
-    const bin = atob(s);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new TextDecoder().decode(bytes);
-  }
-  function encodeParams(p) {
-    const arr = KEYS.map((k) => {
-      const val = p[k];
-      if (typeof val === "number") return Math.round(val * 1e3) / 1e3;
-      if (typeof val === "boolean") return val ? 1 : 0;
-      return val;
-    });
-    return PREFIX + b64urlEncode(JSON.stringify(arr));
-  }
-  function decodeParams(code) {
-    try {
-      code = code.trim();
-      if (!code.startsWith(PREFIX)) return null;
-      const arr = JSON.parse(b64urlDecode(code.slice(PREFIX.length)));
-      if (!Array.isArray(arr)) return null;
-      const p = { ...DEFAULTS };
-      KEYS.forEach((k, i) => {
-        if (i >= arr.length) return;
-        const def = DEFAULTS[k];
-        const val = arr[i];
-        if (typeof def === "boolean") p[k] = !!val;
-        else if (typeof def === "number") {
-          if (typeof val === "number" && isFinite(val)) p[k] = val;
-        } else if (typeof val === "string") p[k] = val;
-      });
-      return p;
-    } catch {
-      return null;
-    }
-  }
-
-  // src/rng.ts
-  var Rng = class _Rng {
-    constructor(seed) {
-      let h1 = 1779033703, h2 = 3144134277, h3 = 1013904242, h4 = 2773480762;
-      for (let i = 0; i < seed.length; i++) {
-        const k = seed.charCodeAt(i);
-        h1 = h2 ^ Math.imul(h1 ^ k, 597399067);
-        h2 = h3 ^ Math.imul(h2 ^ k, 2869860233);
-        h3 = h4 ^ Math.imul(h3 ^ k, 951274213);
-        h4 = h1 ^ Math.imul(h4 ^ k, 2716044179);
-      }
-      h1 = Math.imul(h3 ^ h1 >>> 18, 597399067);
-      h2 = Math.imul(h4 ^ h2 >>> 22, 2869860233);
-      h3 = Math.imul(h1 ^ h3 >>> 17, 951274213);
-      h4 = Math.imul(h2 ^ h4 >>> 19, 2716044179);
-      this.a = (h1 ^ h2 ^ h3 ^ h4) >>> 0;
-      this.b = (h2 ^ h1) >>> 0;
-      this.c = (h3 ^ h1) >>> 0;
-      this.d = (h4 ^ h1) >>> 0;
-      for (let i = 0; i < 12; i++) this.next();
-    }
-    next() {
-      this.a >>>= 0;
-      this.b >>>= 0;
-      this.c >>>= 0;
-      this.d >>>= 0;
-      let t = this.a + this.b | 0;
-      this.a = this.b ^ this.b >>> 9;
-      this.b = this.c + (this.c << 3) | 0;
-      this.c = this.c << 21 | this.c >>> 11;
-      this.d = this.d + 1 | 0;
-      t = t + this.d | 0;
-      this.c = this.c + t | 0;
-      return (t >>> 0) / 4294967296;
-    }
-    range(a, b) {
-      return a + (b - a) * this.next();
-    }
-    /** symmetric jitter: x * (1 +- amt) */
-    jit(x, amt) {
-      return x * (1 + (this.next() * 2 - 1) * amt);
-    }
-    int(a, b) {
-      return Math.floor(this.range(a, b + 1));
-    }
-    pick(arr) {
-      return arr[Math.floor(this.next() * arr.length)];
-    }
-    chance(p) {
-      return this.next() < p;
-    }
-    /** Derive an independent child stream. */
-    fork(tag) {
-      return new _Rng(tag + ":" + this.next().toString(36));
-    }
-  };
-  function newSeed() {
-    const chars = "abcdefghijkmnpqrstuvwxyz23456789";
-    let s = "";
-    const buf = new Uint32Array(8);
-    (globalThis.crypto ?? { getRandomValues: (b) => b.map(() => Math.random() * 2 ** 32) }).getRandomValues(buf);
-    for (let i = 0; i < 8; i++) s += chars[buf[i] % chars.length];
-    return s;
-  }
-
-  // src/vec.ts
-  var v = (x, y) => ({ x, y });
-  var add = (a, b) => ({ x: a.x + b.x, y: a.y + b.y });
-  var sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
-  var mul = (a, s) => ({ x: a.x * s, y: a.y * s });
-  var dot = (a, b) => a.x * b.x + a.y * b.y;
-  var cross = (a, b) => a.x * b.y - a.y * b.x;
-  var len = (a) => Math.hypot(a.x, a.y);
-  var dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  var norm = (a) => {
-    const l = Math.hypot(a.x, a.y) || 1;
-    return { x: a.x / l, y: a.y / l };
-  };
-  var perp = (a) => ({ x: -a.y, y: a.x });
-  var lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-  var fromAngle = (a, r = 1) => ({ x: Math.cos(a) * r, y: Math.sin(a) * r });
-  var rot = (a, t) => {
-    const c = Math.cos(t), s = Math.sin(t);
-    return { x: a.x * c - a.y * s, y: a.x * s + a.y * c };
-  };
-  var clamp = (x, a, b) => x < a ? a : x > b ? b : x;
-  var mix = (a, b, t) => a + (b - a) * t;
-  function bezier(p0, p1, p2, p3, n) {
-    const out = [];
-    for (let i = 0; i <= n; i++) {
-      const t = i / n, u = 1 - t;
-      const a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
-      out.push({ x: a * p0.x + b * p1.x + c * p2.x + d * p3.x, y: a * p0.y + b * p1.y + c * p2.y + d * p3.y });
-    }
-    return out;
-  }
-  function hermite(p0, d0, p1, d1, k0 = 0.38, k1 = 0.38, n = 12) {
-    const c = dist(p0, p1);
-    return bezier(p0, add(p0, mul(d0, c * k0)), sub(p1, mul(d1, c * k1)), p1, n);
-  }
-  function resample(pts, ds, closed = false) {
-    const src = closed ? [...pts, pts[0]] : pts;
-    if (src.length < 2) return src.slice();
-    const out = [src[0]];
-    let carry = 0;
-    for (let i = 1; i < src.length; i++) {
-      const a = src[i - 1], b = src[i];
-      const L = dist(a, b);
-      let t = ds - carry;
-      while (t <= L) {
-        out.push(lerp(a, b, t / L));
-        t += ds;
-      }
-      carry = L - (t - ds);
-    }
-    if (!closed) {
-      const last = src[src.length - 1];
-      if (dist(out[out.length - 1], last) > ds * 0.3) out.push(last);
-      else out[out.length - 1] = last;
-    } else if (dist(out[out.length - 1], src[0]) < ds * 0.5) out.pop();
-    return out;
-  }
-  function smoothPoly(pts, iters = 1, closed = false) {
-    let p = pts;
-    for (let k = 0; k < iters; k++) {
-      const n = p.length;
-      const q = [];
-      for (let i = 0; i < n; i++) {
-        if (!closed && (i === 0 || i === n - 1)) {
-          q.push(p[i]);
-          continue;
-        }
-        const a = p[(i - 1 + n) % n], b = p[i], c = p[(i + 1) % n];
-        q.push({ x: (a.x + 2 * b.x + c.x) / 4, y: (a.y + 2 * b.y + c.y) / 4 });
-      }
-      p = q;
-    }
-    return p;
-  }
-
-  // src/region.ts
-  function waveLength(P2, half) {
-    return half * 2 * (1.6 + (3 - 1.6) * P2.waves);
-  }
-  function clipHalf(poly, axis, c, keepGreater) {
-    const out = [];
-    const inside = (p) => keepGreater ? p[axis] >= c : p[axis] <= c;
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[i], b = poly[(i + 1) % poly.length];
-      const ia = inside(a), ib = inside(b);
-      if (ia) out.push(a);
-      if (ia !== ib) {
-        const t = (c - a[axis]) / (b[axis] - a[axis]);
-        out.push(v(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
-      }
-    }
-    return out;
-  }
-  function signedArea(p) {
-    let a = 0;
-    for (let i = 0; i < p.length; i++) {
-      const q = p[i], r = p[(i + 1) % p.length];
-      a += q.x * r.y - r.x * q.y;
-    }
-    return a / 2;
-  }
-  function roundedRect(x0, y0, x1, y1, r, ds = 2) {
-    r = Math.max(0, Math.min(r, (x1 - x0) / 2, (y1 - y0) / 2));
-    const pts = [];
-    const arc = (cx, cy, a0) => {
-      const n = Math.max(1, Math.ceil(r * Math.PI / 2 / ds));
-      for (let i = 0; i <= n; i++) {
-        const a = a0 + i / n * (Math.PI / 2);
-        pts.push(v(cx + Math.cos(a) * r, cy + Math.sin(a) * r));
-      }
-    };
-    arc(x1 - r, y0 + r, -Math.PI / 2);
-    arc(x1 - r, y1 - r, 0);
-    arc(x0 + r, y1 - r, Math.PI / 2);
-    arc(x0 + r, y0 + r, Math.PI);
-    return resample(pts, ds, true);
-  }
-  function ellipsePoly(cx, cy, rx, ry, ds = 2) {
-    const n = Math.max(64, Math.ceil(Math.PI * (rx + ry) / ds));
-    const pts = [];
-    for (let i = 0; i < n; i++) {
-      const a = -Math.PI / 2 + i / n * Math.PI * 2;
-      pts.push(v(cx + Math.cos(a) * rx, cy + Math.sin(a) * ry));
-    }
-    return resample(pts, ds, true);
-  }
-  function shieldPoly(x0, y0, x1, y1, ds = 2, soften = 6) {
-    const w = x1 - x0, h = y1 - y0, cx = (x0 + x1) / 2;
-    const yMid = y0 + h * 0.4;
-    const raw = [v(x0, y0), v(x1, y0), v(x1, yMid)];
-    const n = 40;
-    for (let i = 1; i <= n; i++) {
-      const t = i / n;
-      const a = v(x1, yMid), c1 = v(x1, yMid + (y1 - yMid) * 0.55), c2 = v(cx + w * 0.22, y1 - (y1 - yMid) * 0.12), b = v(cx, y1);
-      const u = 1 - t;
-      raw.push(v(
-        u * u * u * a.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * b.x,
-        u * u * u * a.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * b.y
-      ));
-    }
-    const right = raw.slice(3);
-    for (let i = right.length - 2; i >= 0; i--) raw.push(v(2 * cx - right[i].x, right[i].y));
-    raw.push(v(x0, yMid));
-    let p = resample(raw, ds, true);
-    p = smoothPoly(p, soften, true);
-    return resample(p, ds, true);
-  }
-  function offsetClosed(p, d) {
-    const ccw = signedArea(p) > 0;
-    const n = p.length;
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      const a = p[(i - 1 + n) % n], b = p[(i + 1) % n];
-      const t = norm(sub(b, a));
-      const o = ccw ? v(t.y, -t.x) : v(-t.y, t.x);
-      out.push(add(p[i], mul(o, d)));
-    }
-    return out;
-  }
-  function ensureClockwise(p) {
-    return signedArea(p) > 0 ? p : p.slice().reverse();
-  }
-  function baseShape(shape, x0, y0, x1, y1, cornerR) {
-    if (shape === "ellipse") return ellipsePoly((x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2);
-    if (shape === "shield") return shieldPoly(x0, y0, x1, y1, 2, Math.max(2, Math.round(cornerR / 2)));
-    return roundedRect(x0, y0, x1, y1, cornerR);
-  }
-  function makeRegion(P2) {
-    const W = P2.width, H = P2.height;
-    const m = Math.round(Math.min(W, H) * 0.04);
-    const x0 = m, y0 = m, x1 = W - m, y1 = H - m;
-    const bbox = { x0, y0, x1, y1 };
-    if (P2.mode === "fill") {
-      const shape = P2.shape === "frieze" ? "rect" : P2.shape;
-      let outer2 = ensureClockwise(baseShape(shape, x0, y0, x1, y1, Math.min(W, H) * 0.02));
-      let axisX = null;
-      const frame = [outer2];
-      if (P2.symmetry) {
-        axisX = W / 2;
-        const clipped = [];
-        const n = outer2.length;
-        for (let i = 0; i < n; i++) {
-          const a = outer2[i], b = outer2[(i + 1) % n];
-          const ain = a.x <= axisX, bin = b.x <= axisX;
-          if (ain) clipped.push(a);
-          if (ain !== bin) {
-            const t = (axisX - a.x) / (b.x - a.x);
-            clipped.push(v(axisX, a.y + (b.y - a.y) * t));
-          }
-        }
-        outer2 = ensureClockwise(clipped);
-      }
-      return { bbox, outer: outer2, inner: null, frame, center: null, bandHalf: 0, axisX, mirrorX: axisX, mirrorY: null };
-    }
-    const band = Math.max(40, Math.min(P2.band, Math.min(W, H) * 0.42));
-    const half = band / 2;
-    if (P2.shape === "frieze") {
-      const bh = Math.min(band, H - 2 * m);
-      const cy = H / 2;
-      const outer2 = roundedRect(x0, cy - bh / 2, x1, cy + bh / 2, 0);
-      const centerPts = resample([v(x0, cy), v(x1, cy)], 2);
-      const fbox = { x0, y0: cy - bh / 2, x1, y1: cy + bh / 2 };
-      if (P2.symmetry) {
-        const cx = W / 2;
-        const half2 = ensureClockwise(clipHalf(outer2, "x", cx, true));
-        return {
-          bbox: { ...fbox, x0: cx },
-          outer: half2,
-          inner: null,
-          frame: [outer2],
-          center: { pts: resample([v(cx, cy), v(x1, cy)], 2), closed: false },
-          bandHalf: bh / 2,
-          axisX: null,
-          mirrorX: cx,
-          mirrorY: null
-        };
-      }
-      const lam = waveLength(P2, bh / 2);
-      const mx1 = Math.min(x1, x0 + lam);
-      const mod = roundedRect(x0, cy - bh / 2, mx1, cy + bh / 2, 0);
-      const mpts = resample([v(x0, cy), v(mx1, cy)], 2);
-      return {
-        bbox: { ...fbox, x1: mx1 },
-        outer: ensureClockwise(mod),
-        inner: null,
-        frame: [outer2],
-        center: { pts: P2.reverse ? mpts.reverse() : mpts, closed: false },
-        bandHalf: bh / 2,
-        axisX: null,
-        mirrorX: null,
-        mirrorY: null,
-        repeatX: mx1 - x0
-      };
-    }
-    const rc = band * (0.3 + P2.corner * 1.1);
-    let center = ensureClockwise(baseShape(P2.shape, x0 + half, y0 + half, x1 - half, y1 - half, rc));
-    if (P2.shape !== "rect") center = resample(smoothPoly(center, 4, true), 2, true);
-    let outer, inner;
-    if (P2.shape === "rect") {
-      outer = roundedRect(x0, y0, x1, y1, rc + half);
-      inner = roundedRect(x0 + band, y0 + band, x1 - band, y1 - band, Math.max(0, rc - half));
-    } else {
-      outer = offsetClosed(center, half);
-      inner = resample(smoothPoly(offsetClosed(center, -half), 3, true), 2, true);
-    }
-    outer = ensureClockwise(outer);
-    inner = ensureClockwise(inner);
-    if (P2.symmetry) {
-      const cx = W / 2, cy = H / 2;
-      const quad = P2.shape !== "shield";
-      let o2 = clipHalf(outer, "x", cx, true), i2 = clipHalf(inner, "x", cx, true);
-      if (quad) {
-        o2 = clipHalf(o2, "y", cy, false);
-        i2 = clipHalf(i2, "y", cy, false);
-      }
-      const n = center.length;
-      let start = 0, best = Infinity;
-      for (let i = 0; i < n; i++) {
-        const d = Math.abs(center[i].x - cx) + (center[i].y < cy ? 0 : 1e6);
-        if (d < best) {
-          best = d;
-          start = i;
-        }
-      }
-      const path = [];
-      for (let k = 0; k < n; k++) {
-        const p = center[(start + k) % n];
-        if (k > 4 && (quad ? p.y > cy : p.x < cx)) break;
-        if (p.x >= cx - 0.5) path.push(p);
-      }
-      path[0] = v(cx, path[0].y);
-      if (quad) path[path.length - 1] = v(path[path.length - 1].x, cy);
-      return {
-        bbox: { x0: cx, y0, x1, y1: quad ? cy : y1 },
-        outer: ensureClockwise(o2),
-        inner: i2.length > 2 ? ensureClockwise(i2) : null,
-        frame: [outer, inner],
-        center: { pts: resample(path, 2), closed: false },
-        bandHalf: half,
-        axisX: null,
-        mirrorX: cx,
-        mirrorY: quad ? cy : null
-      };
-    }
-    const pts = P2.reverse ? center.slice().reverse() : center;
-    return { bbox, outer, inner, frame: [outer, inner], center: { pts, closed: true }, bandHalf: half, axisX: null, mirrorX: null, mirrorY: null };
-  }
-
-  // src/field.ts
-  var Field = class {
-    constructor(x0, y0, x1, y1, cell) {
-      // true distance to nearest stem envelope or boundary
-      /** Boundary counts this many times less than stems (foliage may approach the frame). */
-      this.boundaryWeight = 2.2;
-      this.cell = cell;
-      this.ox = x0 - cell * 2;
-      this.oy = y0 - cell * 2;
-      this.w = Math.ceil((x1 - x0) / cell) + 4;
-      this.h = Math.ceil((y1 - y0) / cell) + 4;
-      this.occ = new Uint8Array(this.w * this.h);
-      this.base = new Uint8Array(this.w * this.h);
-      this.tabu = new Uint8Array(this.w * this.h);
-      this.d = new Float32Array(this.w * this.h);
-      this.bd = new Float32Array(this.w * this.h).fill(1e9);
-      this.dt = new Float32Array(this.w * this.h);
-    }
-    /** Mark everything outside the region as occupied (scanline polygon fill). */
-    markOutside(r) {
-      const { w, h } = this;
-      this.occ.fill(1);
-      const polys = [r.outer, ...r.inner ? [r.inner] : []];
-      for (let j = 0; j < h; j++) {
-        const y = this.oy + (j + 0.5) * this.cell;
-        const xs = [];
-        for (const poly of polys) {
-          for (let i = 0, k = poly.length - 1; i < poly.length; k = i++) {
-            const a = poly[i], b = poly[k];
-            if (a.y > y !== b.y > y) xs.push(a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y));
-          }
-        }
-        xs.sort((a, b) => a - b);
-        for (let q = 0; q + 1 < xs.length; q += 2) {
-          const i0 = Math.max(0, Math.ceil((xs[q] - this.ox) / this.cell - 0.5));
-          const i1 = Math.min(w - 1, Math.floor((xs[q + 1] - this.ox) / this.cell - 0.5));
-          for (let i = i0; i <= i1; i++) this.occ[j * w + i] = 0;
-        }
-      }
-      this.base.set(this.occ);
-      this.edt(this.base, this.bd);
-      this.occ.fill(0);
-    }
-    markDisk(p, r, arr = this.occ) {
-      const c = this.cell;
-      const ci = (p.x - this.ox) / c - 0.5, cj = (p.y - this.oy) / c - 0.5, rr = r / c;
-      const i0 = Math.max(0, Math.floor(ci - rr)), i1 = Math.min(this.w - 1, Math.ceil(ci + rr));
-      const j0 = Math.max(0, Math.floor(cj - rr)), j1 = Math.min(this.h - 1, Math.ceil(cj + rr));
-      const r2 = rr * rr;
-      for (let j = j0; j <= j1; j++)
-        for (let i = i0; i <= i1; i++) {
-          const dx = i - ci, dy = j - cj;
-          if (dx * dx + dy * dy <= r2) arr[j * this.w + i] = 1;
-        }
-    }
-    /** Distance used for growth: stems count fully, the frame counts less. */
-    compute() {
-      this.edt(this.occ, this.d);
-      const k = this.boundaryWeight;
-      for (let i = 0; i < this.d.length; i++) {
-        const bt = this.base[i] ? 0 : this.bd[i];
-        this.dt[i] = Math.min(this.d[i], bt);
-        if (bt * k < this.d[i]) this.d[i] = bt * k;
-      }
-    }
-    /** Felzenszwalb & Huttenlocher EDT of mask into out. */
-    edt(mask, out) {
-      const { w, h } = this;
-      const INF = 1e20;
-      const f2 = new Float64Array(Math.max(w, h));
-      const dOut = new Float64Array(Math.max(w, h));
-      const vv = new Int32Array(Math.max(w, h));
-      const z = new Float64Array(Math.max(w, h) + 1);
-      const grid = new Float64Array(w * h);
-      for (let i = 0; i < w * h; i++) grid[i] = mask[i] ? 0 : INF;
-      const edt1 = (n) => {
-        let k = 0;
-        vv[0] = 0;
-        z[0] = -INF;
-        z[1] = INF;
-        for (let q = 1; q < n; q++) {
-          let s = (f2[q] + q * q - (f2[vv[k]] + vv[k] * vv[k])) / (2 * q - 2 * vv[k]);
-          while (s <= z[k]) {
-            k--;
-            s = (f2[q] + q * q - (f2[vv[k]] + vv[k] * vv[k])) / (2 * q - 2 * vv[k]);
-          }
-          k++;
-          vv[k] = q;
-          z[k] = s;
-          z[k + 1] = INF;
-        }
-        k = 0;
-        for (let q = 0; q < n; q++) {
-          while (z[k + 1] < q) k++;
-          const dq = q - vv[k];
-          dOut[q] = dq * dq + f2[vv[k]];
-        }
-      };
-      for (let i = 0; i < w; i++) {
-        for (let j = 0; j < h; j++) f2[j] = grid[j * w + i];
-        edt1(h);
-        for (let j = 0; j < h; j++) grid[j * w + i] = dOut[j];
-      }
-      for (let j = 0; j < h; j++) {
-        for (let i = 0; i < w; i++) f2[i] = grid[j * w + i];
-        edt1(w);
-        for (let i = 0; i < w; i++) out[j * w + i] = Math.min(1e9, Math.sqrt(dOut[i]) * this.cell);
-      }
-    }
-    /** Distance to nearest occupied (bilinear). Outside grid => 0. */
-    dist(p) {
-      return this.sample(this.d, p);
-    }
-    /** True distance to the nearest stem envelope or frame. */
-    tdist(p) {
-      return this.sample(this.dt, p);
-    }
-    /** True distance to the frame. */
-    bdist(p) {
-      return this.sample(this.bd, p);
-    }
-    sample(d, p) {
-      const x = (p.x - this.ox) / this.cell - 0.5, y = (p.y - this.oy) / this.cell - 0.5;
-      const i = Math.floor(x), j = Math.floor(y);
-      if (i < 0 || j < 0 || i >= this.w - 1 || j >= this.h - 1) return 0;
-      const fx = x - i, fy = y - j, w = this.w;
-      const a = d[j * w + i], b = d[j * w + i + 1], c = d[(j + 1) * w + i], e = d[(j + 1) * w + i + 1];
-      return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + e * fx) * fy;
-    }
-    inRegion(p) {
-      const i = Math.floor((p.x - this.ox) / this.cell), j = Math.floor((p.y - this.oy) / this.cell);
-      if (i < 0 || j < 0 || i >= this.w || j >= this.h) return false;
-      return this.base[j * this.w + i] === 0;
-    }
-    /** Largest empty circle not covered by the tabu mask. */
-    argmax() {
-      let best = -1, bi = 0;
-      for (let k = 0; k < this.d.length; k++) {
-        if (this.tabu[k]) continue;
-        if (this.dt[k] > best) {
-          best = this.dt[k];
-          bi = k;
-        }
-      }
-      const i = bi % this.w, j = Math.floor(bi / this.w);
-      return { p: { x: this.ox + (i + 0.5) * this.cell, y: this.oy + (j + 0.5) * this.cell }, r: best };
-    }
-  };
-
-  // src/rib.ts
-  var DS = 2;
-  function finalize(r) {
-    const p = r.pts, n = p.length;
-    const tan = [], nrm = [], s = [], kap = [];
-    let acc = 0;
-    for (let i = 0; i < n; i++) {
-      const a = r.closed ? p[(i - 1 + n) % n] : p[Math.max(0, i - 1)];
-      const b = r.closed ? p[(i + 1) % n] : p[Math.min(n - 1, i + 1)];
-      const t = norm(sub(b, a));
-      tan.push(t);
-      nrm.push(perp(t));
-      if (i > 0) acc += dist(p[i - 1], p[i]);
-      s.push(acc);
-    }
-    for (let i = 0; i < n; i++) {
-      const i0 = r.closed ? (i - 2 + n) % n : Math.max(0, i - 2);
-      const i1 = r.closed ? (i + 2) % n : Math.min(n - 1, i + 2);
-      const span = r.closed ? DS * 4 : Math.max(1e-6, (i1 - i0) * DS);
-      kap.push(cross(tan[i0], tan[i1]) / span);
-    }
-    const length = acc + (r.closed ? dist(p[n - 1], p[0]) : 0);
-    return { ...r, tan, nrm, s, kap, length };
-  }
-  function spiralDir(p, c, sigma, b) {
-    const er = norm(sub(p, c));
-    return norm(sub(mul(perp(er), sigma), mul(er, b)));
-  }
-  function logSpiral(p, c, sigma, b, rEnd, maxTurn = Infinity) {
-    const d = sub(p, c);
-    const r0 = len(d);
-    const th0 = Math.atan2(d.y, d.x);
-    const pts = [p];
-    const rs = [r0];
-    const k = Math.sqrt(1 + b * b);
-    let phi = 0, r = r0;
-    let guard = 0;
-    while (r > rEnd && phi < maxTurn && guard++ < 2e4) {
-      phi += DS / (r * k);
-      r = r0 * Math.exp(-b * phi);
-      const th = th0 + sigma * phi;
-      pts.push(v(c.x + Math.cos(th) * r, c.y + Math.sin(th) * r));
-      rs.push(r);
-    }
-    return { pts, r: rs };
-  }
-  function tangencies(rib, c, b, i0, i1, step = 1) {
-    const out = [];
-    let prevF = NaN, prevSig = 0, prevI = -1;
-    const n = rib.pts.length;
-    for (let k = i0; k <= i1; k += step) {
-      const i = rib.closed ? (k % n + n) % n : k;
-      if (i < 0 || i >= n) continue;
-      const p = rib.pts[i], t = rib.tan[i];
-      const er = norm(sub(p, c));
-      const sig = Math.sign(cross(er, t)) || 1;
-      const u = norm(sub(mul(perp(er), sig), mul(er, b)));
-      const f2 = cross(u, t);
-      if (prevI >= 0 && sig === prevSig && Math.sign(f2) !== Math.sign(prevF) && dot(u, t) > 0.8) {
-        const a = Math.abs(prevF) / (Math.abs(prevF) + Math.abs(f2) || 1);
-        const pa = rib.pts[prevI];
-        out.push({ idx: a < 0.5 ? prevI : i, p: add(pa, mul(sub(p, pa), a)), sigma: sig });
-      }
-      prevF = f2;
-      prevSig = sig;
-      prevI = i;
-    }
-    return out;
-  }
-  function leadIn(o, h, p, t, k0 = 0.42, k1 = 0.42) {
-    const n = Math.max(8, Math.ceil(dist(o, p) / DS));
-    return resample(hermite(o, h, p, t, k0, k1, n * 2), DS);
-  }
-  function wavePath(center, closed, amp, lambda0, phase) {
-    const pts = resample(center, DS, closed);
-    const n = pts.length;
-    const L = n * DS;
-    const waves = closed ? Math.max(2, Math.round(L / lambda0)) : Math.max(1, Math.round(2 * L / lambda0)) / 2;
-    const out = [];
-    for (let i = 0; i < n; i++) {
-      const a = pts[closed ? (i - 1 + n) % n : Math.max(0, i - 1)];
-      const b = pts[closed ? (i + 1) % n : Math.min(n - 1, i + 1)];
-      const nn = perp(norm(sub(b, a)));
-      const s = i * DS;
-      const off = amp * Math.sin(s / L * waves * Math.PI * 2 + phase);
-      out.push(add(pts[i], mul(nn, off)));
-    }
-    return resample(out, DS, closed);
-  }
-  function frameAt(r, s) {
-    const n = r.pts.length;
-    if (r.closed) {
-      const L = r.length;
-      s = (s % L + L) % L;
-    }
-    const f2 = s / DS;
-    if (!r.closed && f2 <= 0) {
-      const t2 = r.tan[0];
-      return { p: add(r.pts[0], mul(t2, s)), t: t2, n: r.nrm[0], i: 0 };
-    }
-    if (!r.closed && f2 >= n - 1) {
-      const t2 = r.tan[n - 1];
-      return { p: add(r.pts[n - 1], mul(t2, s - r.s[n - 1])), t: t2, n: r.nrm[n - 1], i: n - 1 };
-    }
-    const i = Math.min(n - 1, Math.floor(f2)), a = Math.min(1, f2 - i);
-    const j = r.closed ? (i + 1) % n : Math.min(n - 1, i + 1);
-    const t = norm(add(mul(r.tan[i], 1 - a), mul(r.tan[j], a)));
-    return { p: add(mul(r.pts[i], 1 - a), mul(r.pts[j], a)), t, n: perp(t), i };
-  }
-  function sampleArr(r, arr, s) {
-    const n = arr.length;
-    if (r.closed) {
-      const L = r.length;
-      s = (s % L + L) % L;
-      const f3 = s / DS, i2 = Math.floor(f3) % n, a2 = f3 - Math.floor(f3);
-      return arr[i2] * (1 - a2) + arr[(i2 + 1) % n] * a2;
-    }
-    const f2 = clamp(s / DS, 0, n - 1), i = Math.min(n - 2, Math.floor(f2)), a = f2 - i;
-    if (n < 2) return arr[0];
-    return arr[i] * (1 - a) + arr[i + 1] * a;
-  }
-
-  // src/compose.ts
-  function buildStructure(P2) {
-    const rng = new Rng(P2.seed + "|structure");
-    const region = makeRegion(P2);
-    const bb = region.bbox;
-    const scale = P2.mode === "border" ? region.bandHalf * 2 : Math.min(bb.x1 - bb.x0, bb.y1 - bb.y0);
-    const cell = clamp(Math.max(bb.x1 - bb.x0, bb.y1 - bb.y0) / 260, 2, 6);
-    const field = new Field(bb.x0, bb.y0, bb.x1, bb.y1, cell);
-    field.markOutside(region);
-    const boundary = field;
-    const b = mix(0.3, 0.13, P2.tightness);
-    const q = Math.exp(-2 * Math.PI * b);
-    const rho = 0.92 * (1 - q) / (1 + q);
-    const hw0 = P2.stemWidth / 2;
-    const envCap0 = P2.mode === "border" ? region.bandHalf * mix(0.32, 0.6, P2.lobeSize) : scale * mix(0.05, 0.11, P2.lobeSize);
-    const S = { region, ribs: [], field, boundary, scale, b, rho, hw0, envCap0, rng };
-    if (P2.mode === "border") buildBorderRoot(S, P2);
-    else buildFillRoots(S, P2);
-    const minScroll = P2.mode === "border" ? region.bandHalf * mix(0.7, 0.35, P2.branching) : scale * mix(0.2, 0.07, P2.branching);
-    grow(S, P2, "scroll", minScroll, 80);
-    const minLeaf = P2.mode === "border" ? region.bandHalf * mix(0.62, 0.32, P2.leafiness) : scale * mix(0.12, 0.045, P2.leafiness);
-    grow(S, P2, "leaf", minLeaf, 160);
-    return S;
-  }
-  function markRib(S, r) {
-    for (let i = 0; i < r.pts.length; i += 2) S.field.markDisk(r.pts[i], r.env[i]);
-    if (r.end === "eye" && r.pole) S.field.markDisk(r.pole, r.endR * 1.25);
-  }
-  function addRib(S, r) {
-    S.ribs.push(r);
-    markRib(S, r);
-  }
-  function buildBorderRoot(S, P2) {
-    const c = S.region.center;
-    const half = S.region.bandHalf;
-    const amp = half * mix(0.2, 0.75, P2.amplitude);
-    const lambda = S.region.repeatX ? S.region.repeatX : waveLength(P2, half);
-    const sym = S.region.mirrorX != null;
-    const pts = wavePath(c.pts, c.closed, amp, lambda, sym ? S.rng.chance(0.5) ? 0 : Math.PI : S.region.repeatX ? 0 : S.rng.range(0, Math.PI * 2));
-    const env = Math.max(S.hw0 * 1.8, Math.min(S.envCap0 * 0.6, (half - amp) * 0.4));
-    const n = pts.length;
-    const rib = finalize({
-      id: 0,
-      gen: 0,
-      kind: "main",
-      pts,
-      hw: new Array(n).fill(S.hw0),
-      env: new Array(n).fill(env),
-      closed: c.closed,
-      parent: -1,
-      parentIdx: 0,
-      pole: null,
-      b: S.b,
-      endR: 0,
-      end: sym && S.region.mirrorY != null ? "seam" : "open",
-      start: sym ? "root" : "open",
-      children: [],
-      sense: 0
-    });
-    addRib(S, rib);
-    if (sym) {
-      S.field.markDisk(pts[0], half * 0.55);
-      if (rib.end === "seam") S.field.markDisk(pts[pts.length - 1], half * 0.6);
-    }
-  }
-  function originFor(P2, S) {
-    const bb = S.region.bbox;
-    const W = bb.x1 - bb.x0, H = bb.y1 - bb.y0;
-    const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2;
-    const up = v(0, -1);
-    if (S.region.axisX != null) {
-      return [{ o: v(S.region.axisX, bb.y1 - H * 0.02), h: norm(rot(up, -0.32)) }];
-    }
-    switch (P2.origin) {
-      case "bottom":
-        return [{ o: v(cx, bb.y1 - H * 0.01), h: norm(rot(up, S.rng.range(-0.3, 0.3))) }];
-      case "left":
-        return [{ o: v(bb.x0 + W * 0.01, cy + H * 0.15), h: norm(rot(v(1, 0), -0.35)) }];
-      case "top-left":
-        return [{ o: v(bb.x0 + W * 0.12, bb.y0 + H * 0.01), h: norm(rot(v(0, 1), -0.4)) }];
-      case "center": {
-        const a = S.rng.range(0, Math.PI * 2);
-        return [{ o: v(cx, cy), h: fromAngle(a) }, { o: v(cx, cy), h: fromAngle(a + Math.PI) }];
-      }
-      case "bottom-left":
-      default:
-        return [{ o: v(bb.x0 + W * 0.18, bb.y1 - H * 0.01), h: norm(rot(up, 0.3)) }];
-    }
-  }
-  function buildFillRoots(S, P2) {
-    const origins = originFor(P2, S);
-    let id = 0;
-    if (S.region.axisX != null) {
-      const bb = S.region.bbox, H = bb.y1 - bb.y0;
-      const x = S.region.axisX;
-      const top = bb.y1 - H * mix(0.45, 0.62, P2.scrollSize);
-      const pts = resample([v(x, bb.y1 - H * 0.02), v(x, top)], DS);
-      const n = pts.length;
-      const endR = S.scale * 0.075;
-      const axis = finalize({
-        id: id++,
-        gen: 0,
-        kind: "main",
-        pts,
-        hw: pts.map((_, i) => S.hw0 * (1 - 0.3 * i / n)),
-        env: pts.map(() => S.envCap0 * 0.75),
-        closed: false,
-        parent: -1,
-        parentIdx: 0,
-        pole: null,
-        b: S.b,
-        endR,
-        end: "seam",
-        start: "open",
-        children: [],
-        sense: 0,
-        axis: true
-      });
-      addRib(S, axis);
-      S.field.markDisk(pts[n - 1], endR * 1.5);
-    }
-    for (const { o, h } of origins) {
-      S.field.compute();
-      const r = bestRoot(S, P2, o, h, id);
-      if (r) {
-        r.id = id++;
-        addRib(S, r);
-      }
-    }
-  }
-  function envAlong(S, P2, rs, cap) {
-    return rs.map((r) => Math.max(S.hw0 * 1.2, Math.min(cap, S.rho * r)));
-  }
-  function bestRoot(S, P2, o, h, id) {
-    for (let relax = 0; relax < 3; relax++) {
-      const r = bestRootTry(S, P2, o, h, id, relax);
-      if (r) return r;
-    }
-    return null;
-  }
-  function bestRootTry(S, P2, o, h, id, relax) {
-    const { field, rng } = S;
-    const bb = S.region.bbox;
-    let best = null, bestScore = -Infinity;
-    const cap = S.envCap0 * 1.1;
-    const sizeBias = mix(0.55, 1, P2.scrollSize);
-    for (let trial = 0; trial < 500; trial++) {
-      const c = v(rng.range(bb.x0, bb.x1), rng.range(bb.y0, bb.y1));
-      const Dc = field.tdist(c);
-      if (Dc < S.scale * (0.12 - relax * 0.04)) continue;
-      const r0 = Dc * rng.range(0.65, 1.1) * sizeBias * (1 - relax * 0.15);
-      const oc = sub(o, c);
-      const dOC = Math.hypot(oc.x, oc.y);
-      if (dOC < r0 * 1.15) continue;
-      const sigma = rng.chance(0.5) ? 1 : -1;
-      const beta = Math.acos(clamp(r0 / dOC, -1, 1));
-      const th0 = Math.atan2(oc.y, oc.x) + sigma * beta + sigma * rng.range(0.05, 1.3);
-      const p0 = add(c, fromAngle(th0, r0));
-      if (!field.inRegion(p0)) continue;
-      const t0 = spiralDir(p0, c, sigma, S.b);
-      if (dist(o, p0) < r0 * 0.5) continue;
-      const lead = leadIn(o, h, p0, t0, rng.range(0.3, 0.55), rng.range(0.3, 0.6));
-      const endR = Math.min(r0 * endRatio(P2), eyeCap(S, P2));
-      const sp = logSpiral(p0, c, sigma, S.b, endR);
-      const pts = [...lead, ...sp.pts.slice(1)];
-      if (pts.length < 20) continue;
-      const spEnv = envAlong(S, P2, sp.r, cap);
-      const env = [];
-      const ramp = cap * 2.2;
-      for (let i = 0; i < lead.length; i++) env.push(Math.min(spEnv[0], cap) * clamp(i * DS / ramp, 0.15, 1));
-      for (let i = 1; i < sp.pts.length; i++) env.push(spEnv[i]);
-      let ok = true;
-      for (let i = 0; i < pts.length; i += 2) {
-        const need = i * DS < ramp ? env[i] * 0.4 : env[i] * 0.8;
-        if (field.dist(pts[i]) < need) {
-          ok = false;
-          break;
-        }
-      }
-      if (!ok) continue;
-      let maxK = 0, turn = 0;
-      for (let i = 2; i < lead.length - 2; i++) {
-        const a = norm(sub(lead[i], lead[i - 2])), b2 = norm(sub(lead[i + 2], lead[i]));
-        const k = Math.abs(a.x * b2.y - a.y * b2.x) / (4 * DS);
-        maxK = Math.max(maxK, k);
-        turn += Math.abs(Math.asin(clamp(a.x * b2.y - a.y * b2.x, -1, 1))) / 2;
-      }
-      if (maxK > 1 / (cap * (1 - relax * 0.3)) || turn > Math.PI * (1.1 + relax * 0.3)) continue;
-      for (let i = 0; i < sp.pts.length && ok; i += 4) {
-        for (let j = 0; j < lead.length; j += 4) {
-          const need = (spEnv[i] + env[j]) * 0.9;
-          const arcSep = (lead.length - j + i) * DS;
-          if (arcSep < need * 2.5) continue;
-          if (dist(sp.pts[i], lead[j]) < need) {
-            ok = false;
-            break;
-          }
-        }
-      }
-      if (!ok) continue;
-      const leadLen = lead.length * DS;
-      const score = r0 * r0 * 6 + leadLen * cap * 0.4 - Math.max(0, leadLen - S.scale * 0.9) * cap * 1.5 + rng.range(0, r0 * r0 * 0.6);
-      if (score > bestScore) {
-        const n = pts.length;
-        const hw = [];
-        for (let i = 0; i < n; i++) {
-          const rr = i < lead.length ? Infinity : sp.r[i - lead.length + 1];
-          hw.push(Math.max(1, Math.min(S.hw0, rr * 0.1)));
-        }
-        bestScore = score;
-        best = finalize({
-          id,
-          gen: 0,
-          kind: "main",
-          pts,
-          hw,
-          env,
-          closed: false,
-          parent: -1,
-          parentIdx: 0,
-          pole: c,
-          b: S.b,
-          endR,
-          end: "eye",
-          start: "root",
-          children: [],
-          sense: sigma
-        });
-      }
-    }
-    return best;
-  }
-  function eyeCap(S, P2) {
-    return S.scale * (P2.terminal === "rosette" ? mix(0.075, 0.05, P2.tightness) : mix(0.045, 0.03, P2.tightness));
-  }
-  function endRatio(P2) {
-    if (P2.terminal === "rosette") return mix(0.3, 0.2, P2.tightness);
-    return mix(0.16, 0.08, P2.tightness);
-  }
-  function grow(S, P2, kind, minR, maxCount) {
-    const { field, rng } = S;
-    field.tabu.fill(0);
-    let count = 0;
-    for (let iter = 0; iter < maxCount * 3 && count < maxCount; iter++) {
-      field.compute();
-      const { p: c0, r: D0 } = field.argmax();
-      if (D0 < minR) break;
-      let rib = search(S, P2, kind, c0, D0, minR);
-      if (!rib) {
-        const e = 4;
-        const gx = field.tdist(v(c0.x + e, c0.y)) - field.tdist(v(c0.x - e, c0.y));
-        const gy = field.tdist(v(c0.x, c0.y + e)) - field.tdist(v(c0.x, c0.y - e));
-        const g = norm(v(gx, gy));
-        for (const f2 of [0.35, 0.55]) {
-          const c1 = sub(c0, mul(g, D0 * f2));
-          const D1 = field.tdist(c1);
-          if (D1 < minR * 0.7) continue;
-          rib = search(S, P2, kind, c1, D1, minR);
-          if (rib) break;
-        }
-      }
-      if (!rib) {
-        field.markDisk(c0, Math.max(D0 * 0.5, field.cell * 2), field.tabu);
-        continue;
-      }
-      rib.id = S.ribs.length;
-      S.ribs[rib.parent].children.push(rib.parentIdx);
-      addRib(S, rib);
-      count++;
-    }
-  }
-  function search(S, P2, kind, c0, D0, minR) {
-    const { field, rng } = S;
-    let best = null, bestScore = -Infinity;
-    const consider = (cand, parent, idx, sigma, r0, c, bonus) => {
-      if (!cand) return;
-      const opp = parent.kap[idx] * sigma < -1 / (S.scale * 3) ? 1 : 0;
-      const size = kind === "scroll" ? r0 : Math.sqrt(cand.length * r0);
-      const score = size * bonus * (1 + 0.25 * opp) * (1 - 0.3 * dist(c, c0) / D0) * rng.range(0.93, 1.07);
-      if (score > bestScore) {
-        bestScore = score;
-        best = cand;
-      }
-    };
-    const eligible = (parent) => parent.kind !== "leaf" && !(kind === "scroll" && parent.gen >= maxGen(P2));
-    const range = (parent) => {
-      const n = parent.pts.length;
-      const i0 = parent.closed ? 0 : Math.ceil(parent.env[0] * 2.5 / DS);
-      const i1 = parent.closed ? n - 1 : Math.floor(n * (kind === "leaf" ? 0.92 : 0.82));
-      return [i0, i1];
-    };
-    for (let t = 0; t < 10; t++) {
-      const c = t === 0 ? c0 : add(c0, fromAngle(rng.range(0, Math.PI * 2), D0 * Math.sqrt(rng.next()) * 0.6));
-      const Dc = field.tdist(c);
-      if (Dc < D0 * 0.45) continue;
-      const b = kind === "leaf" ? S.b * rng.range(1.3, 2.4) : rng.jit(S.b, 0.12);
-      for (const parent of S.ribs) {
-        if (!eligible(parent)) continue;
-        const [i0, i1] = range(parent);
-        for (const tg of tangencies(parent, c, b, i0, i1, 2)) {
-          const pe = parent.env[tg.idx];
-          if (kind === "scroll" && pe < minR * 0.15) continue;
-          if (parent.hw[tg.idx] < 1.2) continue;
-          if (!branchSpacingOk(parent, tg.idx, kind, pe)) continue;
-          const r0 = dist(tg.p, c);
-          if (r0 > Dc * 1.35 || r0 < minR * 0.4) continue;
-          consider(makeBranch(S, P2, kind, parent, tg.idx, tg.p, c, tg.sigma, b, r0), parent, tg.idx, tg.sigma, r0, c, 1.15);
-        }
-      }
-    }
-    const cands = [];
-    for (const parent of S.ribs) {
-      if (!eligible(parent)) continue;
-      const [i0, i1] = range(parent);
-      for (let i = i0; i <= i1; i += 3) {
-        const d = dist(parent.pts[i], c0) - parent.env[i];
-        if (d < D0 * 2.2) cands.push({ parent, idx: i, d });
-      }
-    }
-    cands.sort((x, y) => x.d - y.d);
-    const pool = Math.min(cands.length, 200);
-    for (let k = 0; k < Math.min(48, pool); k++) {
-      const { parent, idx } = cands[Math.floor(Math.pow(rng.next(), 1.3) * pool)];
-      if (parent.hw[idx] < 1.2) continue;
-      if (!branchSpacingOk(parent, idx, kind, parent.env[idx])) continue;
-      const p = parent.pts[idx], tt = parent.tan[idx];
-      for (let q = 0; q < 4; q++) {
-        const c = add(c0, fromAngle(rng.range(0, Math.PI * 2), D0 * Math.sqrt(rng.next()) * 0.5));
-        const Dc = field.tdist(c);
-        if (Dc < D0 * 0.5) continue;
-        const sigma = Math.sign(cross(tt, sub(c, p))) || 1;
-        const b = kind === "leaf" ? S.b * rng.range(1.2, 2.4) : rng.jit(S.b, 0.15);
-        const r0 = Dc * (kind === "leaf" ? rng.range(0.45, 1) : rng.range(0.6, 1.05));
-        if (r0 < minR * 0.4) continue;
-        const pc = sub(p, c);
-        const dPC = Math.hypot(pc.x, pc.y);
-        if (dPC < r0 * 1.05) continue;
-        const beta = Math.acos(clamp(r0 / dPC, -1, 1));
-        const th0 = Math.atan2(pc.y, pc.x) + sigma * beta + sigma * rng.range(0.03, 1);
-        const p0 = add(c, fromAngle(th0, r0));
-        const u0 = spiralDir(p0, c, sigma, b);
-        const ch = norm(sub(p0, p));
-        if (dot(u0, ch) < 0 || dot(tt, ch) < 0.15) continue;
-        if (dist(p, p0) > r0 * 2.2 + 40) continue;
-        const lead = leadIn(p, tt, p0, u0, 0.38, 0.38);
-        if (!leadOk(lead, r0)) continue;
-        consider(makeBranch(S, P2, kind, parent, idx, p, c, sigma, b, r0, lead), parent, idx, sigma, r0, c, 1);
-      }
-    }
-    return best;
-  }
-  function maxGen(P2) {
-    return P2.mode === "border" ? 1 : 2;
-  }
-  function branchSpacingOk(parent, idx, kind, pe) {
-    const sHere = parent.s[idx];
-    for (const ci of parent.children) {
-      let ds = Math.abs(parent.s[ci] - sHere);
-      if (parent.closed) ds = Math.min(ds, parent.length - ds);
-      if (ds < pe * (kind === "leaf" ? 1.6 : 2.5)) return false;
-    }
-    return true;
-  }
-  function leadOk(lead, r0) {
-    let maxK = 0, turn = 0, flips = 0, prev = 0;
-    for (let i = 3; i < lead.length - 3; i++) {
-      const a = norm(sub(lead[i], lead[i - 3])), b2 = norm(sub(lead[i + 3], lead[i]));
-      const cr = a.x * b2.y - a.y * b2.x;
-      const k = cr / (3 * DS);
-      if (Math.abs(k) > maxK) maxK = Math.abs(k);
-      turn += Math.abs(cr) / 3;
-      const sg = Math.abs(k) > 1e-3 ? Math.sign(k) : 0;
-      if (sg && prev && sg !== prev) flips++;
-      if (sg) prev = sg;
-    }
-    return maxK < 1 / (r0 * 0.55) && turn < Math.PI * 0.9 && flips <= 1;
-  }
-  function makeBranch(S, P2, kind, parent, idx, p, c, sigma, b, r0, lead = null) {
-    const { field } = S;
-    const gen = parent.gen + 1;
-    let sp;
-    let endR = 0;
-    const p0 = lead ? lead[lead.length - 1] : p;
-    if (kind === "scroll") {
-      endR = Math.max(S.hw0 * 1.6, Math.min(r0 * endRatio(P2), eyeCap(S, P2) * Math.pow(0.8, gen)));
-      sp = logSpiral(p0, c, sigma, b, endR);
-    } else {
-      const turn = mix(1.6, 3.4, P2.curl);
-      sp = logSpiral(p0, c, sigma, b, r0 * 0.12, turn);
-    }
-    if (lead) sp = { pts: [...lead, ...sp.pts.slice(1)], r: [...lead.map(() => r0), ...sp.r.slice(1)] };
-    const n = sp.pts.length;
-    if (n < 8) return null;
-    const capGen = S.envCap0 * Math.pow(0.82, gen);
-    const env = [];
-    const hw = [];
-    const hwStart = parent.hw[idx] * (kind === "leaf" ? 0.65 : 0.8);
-    for (let i = 0; i < n; i++) {
-      const u = i / (n - 1);
-      if (kind === "scroll") {
-        env.push(Math.max(1.5, Math.min(capGen, S.rho * sp.r[i])));
-        hw.push(Math.max(0.9, Math.min(hwStart, sp.r[i] * 0.1)));
-      } else {
-        env.push(Math.max(1.5, Math.min(capGen * 1.3, r0 * 0.62) * (0.45 + 0.55 * Math.sin(Math.PI * Math.min(1, 0.25 + 0.85 * u)))));
-        hw.push(Math.max(0.6, hwStart * (1 - 0.85 * u)));
-      }
-    }
-    let exitS = -1;
-    const pn = parent.pts.length;
-    const pEnv = parent.env[idx];
-    const maxPeel = Math.max(r0 * 1.6, 60, pEnv * 2.6);
-    const rampLen = Math.max(r0 * 0.5, 16);
-    let cut = n;
-    let maxDp = 0;
-    for (let i = 1; i < n; i++) {
-      const q = sp.pts[i];
-      const si = i * DS;
-      if (exitS < 0) {
-        let dp = Infinity;
-        for (let k = -80; k <= 80; k += 2) {
-          let j = idx + k;
-          if (parent.closed) j = (j % pn + pn) % pn;
-          else if (j < 0 || j >= pn) continue;
-          const d = dist(q, parent.pts[j]);
-          if (d < dp) dp = d;
-        }
-        if (dp < pEnv * 0.98) {
-          if (si > maxPeel) return null;
-          if (dp < maxDp - 3 && dp < (parent.hw[idx] + hw[i]) * 1.5) return null;
-          maxDp = Math.max(maxDp, dp);
-          continue;
-        }
-        exitS = si;
-      }
-      const ramp = Math.min(1, (si - exitS) / rampLen);
-      if (field.dist(q) < env[i] * ramp * 0.92 - 1) {
-        cut = i;
-        break;
-      }
-    }
-    if (exitS < 0) return null;
-    if (cut < n && kind === "scroll") {
-      const nLead = lead ? lead.length : 0;
-      const rc = sp.r[cut];
-      const turned = cut > nLead ? Math.log(r0 / rc) / b : 0;
-      if (turned < Math.PI * 1.15 || rc < S.hw0) return null;
-      const keep = Math.max(nLead + 4, cut - 6);
-      sp = { pts: sp.pts.slice(0, keep), r: sp.r.slice(0, keep) };
-      env.length = keep;
-      hw.length = keep;
-      endR = sp.r[keep - 1];
-    } else if (cut < n) {
-      if (cut < n * 0.6) return null;
-      sp = { pts: sp.pts.slice(0, cut), r: sp.r.slice(0, cut) };
-      env.length = cut;
-      hw.length = cut;
-      for (let i = 0; i < cut; i++) hw[i] = Math.max(0.6, hwStart * (1 - 0.85 * (i / (cut - 1))));
-    }
-    if (kind === "leaf" && sp.pts.length * DS < Math.max(r0 * 1.2, S.scale * 0.06)) return null;
-    return finalize({
-      id: -1,
-      gen,
-      kind,
-      pts: sp.pts,
-      hw,
-      env,
-      closed: false,
-      parent: parent.id,
-      parentIdx: idx,
-      pole: c,
-      b,
-      endR,
-      end: kind === "scroll" ? "eye" : "tip",
-      start: "open",
-      children: [],
-      sense: sigma
-    });
-  }
-
-  // src/hash.ts
-  var RibHash = class {
-    constructor(ribs, cell = 16) {
-      this.map = /* @__PURE__ */ new Map();
-      this.cell = cell;
-      this.ribs = ribs;
-      for (const r of ribs) {
-        for (let i = 0; i < r.pts.length; i += 2) {
-          const p = r.pts[i];
-          const k = this.key(Math.floor(p.x / cell), Math.floor(p.y / cell));
-          let a = this.map.get(k);
-          if (!a) this.map.set(k, a = []);
-          a.push({ x: p.x, y: p.y, rib: r.id, i, hw: r.hw[i] });
-        }
-      }
-    }
-    key(i, j) {
-      return (i + 4096) * 8192 + (j + 4096);
-    }
-    /**
-     * Distance from q to the nearest stem surface, ignoring samples of rib
-     * `self` within arc window `win` of arc position `s`.
-     * Searches up to radius maxR (returns maxR if nothing closer).
-     */
-    nearest(q, self, s, win, maxR) {
-      const c = this.cell;
-      const ci = Math.floor(q.x / c), cj = Math.floor(q.y / c);
-      const R = Math.ceil(maxR / c);
-      let best = maxR;
-      const selfRib = self >= 0 ? this.ribs[self] : null;
-      for (let ring = 0; ring <= R; ring++) {
-        if ((ring - 1) * c > best) break;
-        for (let dj = -ring; dj <= ring; dj++) {
-          for (let di = -ring; di <= ring; di++) {
-            if (Math.max(Math.abs(di), Math.abs(dj)) !== ring) continue;
-            const a = this.map.get(this.key(ci + di, cj + dj));
-            if (!a) continue;
-            for (const e of a) {
-              if (selfRib && e.rib === self) {
-                let ds = Math.abs(selfRib.s[e.i] - s);
-                if (selfRib.closed) ds = Math.min(ds, selfRib.length - ds);
-                if (ds < win) continue;
-              }
-              const d = Math.hypot(e.x - q.x, e.y - q.y) - e.hw;
-              if (d < best) best = d;
-            }
-          }
-        }
-      }
-      return best;
-    }
-  };
-
-  // src/foliage.ts
-  var DEG = Math.PI / 180;
-  function buildFoliage(S, P2) {
-    const ctx = {
-      P: P2,
-      S,
-      rng: new Rng(P2.seed + "|foliage"),
-      hash: new RibHash(S.ribs),
-      out: [],
-      minLobe: Math.max(3, S.scale * 9e-3),
-      ext: /* @__PURE__ */ new Map()
-    };
-    for (const r of S.ribs) ctx.ext.set(r.id, computeExtents(ctx, r));
-    const order = S.ribs.slice().sort((a, b) => b.gen - a.gen || b.id - a.id);
-    for (const r of order) {
-      drawRib(ctx, r);
-      if (r.axis) {
-        for (const f2 of [0.3, 0.62]) drawSheath(ctx, r, Math.round((r.pts.length - 1) * f2), 2.2);
-      } else drawLobes(ctx, r);
-      drawTerminal(ctx, r);
-      if (P2.sheaths) for (const ci of r.children) drawSheath(ctx, r, ci, 1);
-      if (r.start === "root" && ctx.S.region.center) {
-        drawRosette(ctx, r.pts[0], ctx.S.region.bandHalf * 0.5, 6, 0);
-      } else if (r.start === "root") drawSheath(ctx, r, 0, ctx.S.region.axisX != null ? 3.2 : 2.2);
-      if (r.end === "seam") {
-        const R = r.endR > 0 ? r.endR : ctx.S.region.bandHalf * 0.5;
-        drawRosette(ctx, r.pts[r.pts.length - 1], R, 6, Math.PI / 6);
-      }
-    }
-    return ctx.out;
-  }
-  function lobeCap(ctx, r) {
-    const base = ctx.S.envCap0 * mix(1.3, 2.1, ctx.P.lobeSize);
-    return base * Math.pow(0.86, r.gen) * (r.kind === "leaf" ? 0.85 : 1);
-  }
-  function sideShare(ctx, r, i, side) {
-    const k = r.kap[i] * side;
-    const strength = clamp(Math.abs(r.kap[i]) * ctx.S.scale * 0.25, 0, 1);
-    const a = ctx.P.asymmetry * strength;
-    return k > 0 ? 0.5 - 0.12 * a : 0.5 + 0.2 * a;
-  }
-  function computeExtents(ctx, r) {
-    const n = r.pts.length;
-    const pos = new Array(n).fill(0), neg = new Array(n).fill(0);
-    const cap = lobeCap(ctx, r) * 1.1;
-    const B = ctx.S.boundary;
-    for (let i = 0; i < n; i += 2) {
-      for (const side of [1, -1]) {
-        const nn = mul(r.nrm[i], side);
-        const hw = r.hw[i];
-        const kap = r.kap[i];
-        const concave = kap * side > 0;
-        const R = Math.abs(kap) > 1e-6 ? 1 / Math.abs(kap) : Infinity;
-        const f2 = sideShare(ctx, r, i, side);
-        const kOther = f2 / (1 - f2);
-        const win = clamp(2.5 * (hw + cap), 24, Math.max(24, Math.PI * R * 0.85));
-        let e = 0;
-        let t = 1.5;
-        while (t <= cap) {
-          if (concave && hw + t > R * 0.85) break;
-          const q = add(r.pts[i], mul(nn, hw + t));
-          const dO = ctx.hash.nearest(q, r.id, r.s[i], win, cap * 2 + 4);
-          const dB = B.bdist(q);
-          if (t > kOther * dO || t > 6 * dB) break;
-          e = t;
-          const slack = Math.min(kOther * dO - t, 6 * dB - t) / (1 + kOther);
-          t += Math.max(1.5, slack * 0.9);
-        }
-        e = Math.min(e, cap);
-        (side > 0 ? pos : neg)[i] = e;
-      }
-    }
-    for (let i = 1; i < n; i += 2) {
-      const j = Math.min(n - 1, i + 1);
-      pos[i] = Math.min(pos[i - 1], pos[j]);
-      neg[i] = Math.min(neg[i - 1], neg[j]);
-    }
-    return { pos: smoothMin(pos, 3, r.closed), neg: smoothMin(neg, 3, r.closed) };
-  }
-  function smoothMin(a, k, closed) {
-    const n = a.length;
-    const m = a.map((_, i) => {
-      let mn = Infinity;
-      for (let d = -k; d <= k; d++) {
-        let j = i + d;
-        if (closed) j = (j % n + n) % n;
-        else if (j < 0 || j >= n) continue;
-        mn = Math.min(mn, a[j]);
-      }
-      return mn;
-    });
-    return m.map((_, i) => {
-      let s = 0, c = 0;
-      for (let d = -k; d <= k; d++) {
-        let j = i + d;
-        if (closed) j = (j % n + n) % n;
-        else if (j < 0 || j >= n) continue;
-        s += m[j];
-        c++;
-      }
-      return s / c;
-    });
-  }
-  function extAt(ctx, r, side, s) {
-    const e = ctx.ext.get(r.id);
-    return sampleArr(r, side > 0 ? e.pos : e.neg, s);
-  }
-  function mapper(r, side, s0) {
-    return (pt) => {
-      const s = s0 + pt.x;
-      const f2 = frameAt(r, s);
-      const hw = sampleArr(r, r.hw, s);
-      const kap = sampleArr(r, r.kap, s) * side;
-      let y = hw * 0.55 + pt.y;
-      if (kap > 1e-6) {
-        const R = 1 / kap * 0.9;
-        y = R * Math.tanh(y / R);
-      }
-      return add(f2.p, mul(f2.n, side * y));
-    };
-  }
-  function lobeFlat(ctx, L) {
-    const { P: P2, rng } = ctx;
-    const J = P2.jitter;
-    const { h, w, alpha, k } = L;
-    const pointed = L.pointed ?? P2.pointed;
-    const spread = mix(34, 62, Math.min(1, (k - 1) / 4)) * L.fan * DEG * rng.jit(1, 0.1 * J);
-    const backA = spread * 0.55;
-    const curlAng = mix(8, 55, P2.curl) * DEG * L.curl;
-    const tau = mix(75, 22, pointed) * DEG;
-    const depth = mix(0.5, 0.68, pointed);
-    const phi = [], len2 = [];
-    for (let j = 0; j < k; j++) {
-      const u = k === 1 ? 1 : j / (k - 1);
-      phi.push(k === 1 ? alpha : alpha + backA - u * spread);
-      let l = mix(0.78, 1, u);
-      if (j === k - 1 && k > 1) l *= 1.25;
-      len2.push(l * rng.jit(1, 0.07 * J));
-    }
-    const ax = fromAngle(alpha);
-    const qd = 0.4, rpU = 0.24, rfU = 0.4;
-    let ymaxU = 0;
-    for (let j = 0; j < k; j++) ymaxU = Math.max(ymaxU, qd * Math.sin(alpha) + (rpU + rfU * len2[j]) * Math.sin(Math.max(phi[j] - curlAng * 0.3, 0.12)));
-    const ell = h / Math.max(0.22, ymaxU);
-    const M = v(0.4 * w, 0);
-    const Q = add(M, mul(ax, qd * ell));
-    const rp = rpU * ell, rf = rfU * ell;
-    const T = [], dirs = [];
-    for (let j = 0; j < k; j++) {
-      const u = k === 1 ? 1 : j / (k - 1);
-      const bend = curlAng * (0.5 + 0.5 * u);
-      const base = add(Q, fromAngle(phi[j], rp));
-      T.push(add(base, fromAngle(phi[j] - bend * 0.45, rf * len2[j])));
-      dirs.push(phi[j] - bend);
-    }
-    const arrive = (j) => fromAngle(dirs[j] - tau / 2);
-    const leave = (j) => fromAngle(dirs[j] + Math.PI + tau / 2);
-    const Rb = v(0, 0), Rf = v(w, 0);
-    const pts = [];
-    const push = (seg) => {
-      if (pts.length) seg = seg.slice(1);
-      pts.push(...seg);
-    };
-    const backDir = norm(rot(norm(sub(T[0], Rb)), 28 * DEG));
-    push(hermite(Rb, backDir, T[0], arrive(0), 0.5, 0.45, 16));
-    for (let j = 0; j < k - 1; j++) {
-      const pm = (phi[j] + phi[j + 1]) / 2 - curlAng * 0.25;
-      const rs = rp + rf * Math.min(len2[j], len2[j + 1]) * (1 - depth);
-      const Sj = add(Q, fromAngle(pm, rs));
-      const into = fromAngle(pm + Math.PI), sd = fromAngle(pm - 90 * DEG);
-      const a = norm(add(mul(into, 0.5), mul(sd, 0.85)));
-      const b2 = norm(add(mul(into, -0.5), mul(sd, 0.85)));
-      push(hermite(T[j], leave(j), Sj, a, 0.42, 0.3, 10));
-      push(hermite(Sj, b2, T[j + 1], arrive(j + 1), 0.3, 0.5, 10));
-    }
-    push(hermite(T[k - 1], leave(k - 1), Rf, fromAngle(-100 * DEG), 0.5, 0.5, 18));
-    const veins = [];
-    if (P2.veins > 0.05 && h > ctx.minLobe * 3.5) {
-      const tipF = T[k - 1];
-      const a0 = v(M.x + 0.05 * w, 0.06 * h);
-      const fb = add(Q, fromAngle(phi[k - 1], rp));
-      const end = add(fb, mul(sub(tipF, fb), 0.7));
-      veins.push(hermite(a0, norm(sub(Q, a0)), end, fromAngle(dirs[k - 1]), 0.45, 0.4, 16));
-      if (P2.veins > 0.55) {
-        for (let j = 0; j < k - 1; j++) {
-          const b0 = add(Q, fromAngle(phi[j], rp * 0.6));
-          const e = add(add(Q, fromAngle(phi[j], rp)), mul(sub(T[j], add(Q, fromAngle(phi[j], rp))), 0.55));
-          veins.push(hermite(b0, fromAngle(phi[j]), e, fromAngle(dirs[j]), 0.4, 0.4, 8));
-        }
-      }
-    }
-    let xmax = 0;
-    for (const p of pts) xmax = Math.max(xmax, p.x);
-    return { outline: pts, veins, eye: null, front: Rf, h, xmax, fw: Math.max(1, rp * spread / Math.max(1, k)) };
-  }
-  function leafSpine(ctx, r, s0, side, L, theta0, tipCurl) {
-    const base = frameAt(r, s0);
-    let p = add(base.p, mul(base.n, side * sampleArr(r, r.hw, s0) * 0.3));
-    const pts = [p];
-    const n = Math.max(6, Math.round(L / DS));
-    for (let i = 1; i < n; i++) {
-      const u = i / (n - 1);
-      const f2 = frameAt(r, s0 + u * L * 0.9);
-      let rel = theta0 * (1 - 0.45 * u);
-      const tu = clamp((u - 0.7) / 0.3, 0, 1);
-      rel -= tipCurl * tu * tu;
-      const d = rot(f2.t, side * rel);
-      p = add(p, mul(d, DS));
-      if (!ctx.S.field.inRegion(p) && u > 0.4) break;
-      pts.push(p);
-    }
-    if (pts.length < 6) return null;
-    const m = pts.length;
-    const hw0 = Math.max(ctx.P.line * 0.8, sampleArr(r, r.hw, s0) * 0.32);
-    return finalize({
-      id: -1,
-      gen: r.gen + 1,
-      kind: "leaf",
-      pts,
-      hw: pts.map((_, i) => Math.max(ctx.P.line * 0.45, hw0 * (1 - 0.8 * i / (m - 1)))),
-      env: pts.map(() => 0),
-      closed: false,
-      parent: r.id,
-      parentIdx: 0,
-      pole: null,
-      b: 0,
-      endR: 0,
-      end: "tip",
-      start: "open",
-      children: [],
-      sense: side
-    });
-  }
-  function leafFlat(ctx, L, Wp, Wn, nL, wrap, outerSign = 1) {
-    const { P: P2, rng } = ctx;
-    const J = P2.jitter;
-    const tau = mix(100, 32, P2.pointed) * DEG;
-    const curl = mix(4, 40, P2.curl) * DEG;
-    const depth = mix(0.75, 1, P2.pointed);
-    const lines = [], eyes = [];
-    const xTip0 = L * 0.8;
-    const eyesAt = (n) => {
-      const wts = [];
-      for (let i = 0; i < n; i++) wts.push(Math.pow(0.86, i) * rng.jit(1, 0.08 * J));
-      const tot = wts.reduce((a, b) => a + b, 0);
-      const x0 = L * 0.03;
-      const xe = [x0];
-      for (let i = 0; i < n; i++) xe.push(xe[i] + (xTip0 - x0) * wts[i] / tot);
-      return xe;
-    };
-    const side = (W, sign) => {
-      const inner = sign !== outerSign;
-      const nS = inner ? Math.max(1, Math.ceil(nL / 2)) : nL;
-      const xe = eyesAt(nS);
-      const nLs = nS;
-      const pts = [];
-      const push = (seg) => {
-        if (pts.length) seg = seg.slice(1);
-        pts.push(...seg);
-      };
-      const ye = (x) => x >= L - 1e-6 ? 0 : Math.max(wrap, W(x) * 0.34);
-      for (let i = 0; i <= nLs; i++) {
-        const isTip = i === nLs;
-        const a = xe[i], b = isTip ? L : xe[i + 1], span = b - a;
-        const Wl = Math.max(W(a + span * (isTip ? 0.2 : 0.6)), 1);
-        if (Wl < ctx.minLobe) {
-          push(hermite(v(a, i === 0 ? wrap : ye(a)), fromAngle(60 * DEG), v(b, ye(b)), fromAngle(-60 * DEG), 0.5, 0.5, 10));
-          continue;
-        }
-        let k = Math.round(P2.fingers + (i === 0 ? -1 : 0) + rng.range(-0.4, 0.4) * J);
-        if (Wl < ctx.minLobe * 6) k = Math.min(k, 2);
-        if (inner) k = Math.min(k, 2);
-        k = clamp(k, 1, 6);
-        const ya = i === 0 ? wrap : ye(a), yb = ye(b);
-        const Hl = Math.max(W(a + span * (isTip ? 0.25 : 0.6)) - ya, ctx.minLobe);
-        const O = v(a + span * 0.5, ya + Hl * 0.25);
-        const T = [], dirs = [], flen = [], th = [];
-        for (let j = 0; j < k; j++) {
-          const u = k === 1 ? 1 : j / (k - 1);
-          const xt = a + span * mix(0.18, 1.08, u);
-          const yt = ya + Hl * mix(0.78, 1, Math.sin(u * Math.PI * 0.5)) * rng.jit(1, 0.05 * J);
-          const tp = v(xt, yt);
-          const t = Math.atan2(tp.y - O.y, tp.x - O.x);
-          th.push(t);
-          T.push(tp);
-          dirs.push(t - curl * (0.3 + 0.7 * u) - 24 * DEG);
-          flen.push(dist(tp, O));
-        }
-        push(hermite(v(a, ya), fromAngle(70 * DEG), T[0], fromAngle(dirs[0] - tau / 2), 0.5, 0.45, 14));
-        for (let j = 0; j < k - 1; j++) {
-          const tm = (th[j] + th[j + 1]) / 2;
-          const mid = lerp(T[j], T[j + 1], 0.5);
-          const Sj = lerp(mid, O, mix(0.24, 0.36, P2.pointed) * depth);
-          const tg = fromAngle(tm - Math.PI / 2);
-          push(hermite(T[j], fromAngle(dirs[j] + Math.PI + tau / 2), Sj, tg, 0.45, 0.3, 10));
-          push(hermite(Sj, tg, T[j + 1], fromAngle(dirs[j + 1] - tau / 2), 0.3, 0.5, 10));
-        }
-        push(hermite(T[k - 1], fromAngle(dirs[k - 1] + Math.PI + tau / 2), v(b, yb), fromAngle(-95 * DEG), 0.62, 0.55, 18));
-        if (P2.veins > 0.05 && Wl > ctx.minLobe * 3) {
-          const p0 = v(a + span * 0.12, ya + Hl * 0.05);
-          const p1 = lerp(O, T[k - 1], 0.72);
-          lines.push(hermite(p0, norm(sub(O, p0)), p1, norm(sub(T[k - 1], O)), 0.45, 0.4, 14).map((q) => v(q.x, q.y * sign)));
-          if (P2.veins > 0.55) {
-            for (let j = 0; j < k - 1; j++) {
-              const q0 = lerp(O, T[j], 0.3), q1 = lerp(O, T[j], 0.66);
-              lines.push([q0, q1].map((q) => v(q.x, q.y * sign)));
-            }
-          }
-        }
-        if (!inner && i < nLs && P2.eyes > 0.02 && Wl > ctx.minLobe * 3) {
-          const re = Math.max(0.8, span * mix(0.025, 0.06, P2.eyes));
-          const c2 = v(b - re * 0.2, ye(b) + re * 0.9);
-          const tipA = -112 * DEG;
-          const tip = add(c2, fromAngle(tipA, re * 3));
-          const e = [];
-          e.push(...hermite(tip, fromAngle(tipA + Math.PI), add(c2, fromAngle(tipA + Math.PI / 2, re)), fromAngle(tipA + Math.PI), 0.4, 0.3, 8));
-          for (let q = 1; q < 12; q++) e.push(add(c2, fromAngle(tipA + Math.PI / 2 + q / 12 * Math.PI, re)));
-          e.push(...hermite(add(c2, fromAngle(tipA - Math.PI / 2, re)), fromAngle(tipA), tip, fromAngle(tipA + Math.PI), 0.3, 0.4, 8));
-          eyes.push(e.map((q) => v(q.x, q.y * sign)));
-        }
-      }
-      return pts.map((q) => v(q.x, q.y * sign));
-    };
-    const top = side(Wp, 1);
-    const bot = side(Wn, -1);
-    const xa = L * 0.8;
-    const pl = top[top.length - 1], pb = bot[bot.length - 1];
-    const tipPts = [pl, pb];
-    const c = Math.max((L - xa) * 0.9, ctx.minLobe * 1.5);
-    const A = v(L - 0.25 * c, 0.02 * c), B = v(L + 0.12 * c, 0.26 * c), C = v(L - 0.3 * c, 0.52 * c);
-    const K = v(L - 1.05 * c, 0.3 * c), D = v(L - 0.4 * c, 0.26 * c);
-    const comma = [
-      ...hermite(A, norm(v(1, 0.45)), B, norm(v(0.1, 1)), 0.45, 0.45, 10),
-      ...hermite(B, norm(v(0.1, 1)), C, norm(v(-1, 0.25)), 0.5, 0.45, 12).slice(1),
-      ...hermite(C, norm(v(-1, 0.05)), K, norm(v(-0.85, -0.5)), 0.5, 0.35, 12).slice(1),
-      ...hermite(K, norm(v(0.97, 0.05)), D, norm(v(1, 0.05)), 0.4, 0.4, 10).slice(1),
-      ...hermite(D, norm(v(0.8, -0.6)), A, norm(v(0.7, -0.7)), 0.35, 0.4, 8).slice(1)
-    ];
-    const commaLines = [];
-    for (const f2 of [0.3, 0.6]) {
-      const p0 = lerp(D, A, f2 * 0.6), p1 = lerp(C, B, 0.2 + f2 * 0.4);
-      commaLines.push(hermite(p0, norm(v(0.9, 0.4)), p1, norm(v(-0.1, 1)), 0.4, 0.4, 8));
-    }
-    const outline = [...top, ...tipPts.slice(1), ...bot.slice(0, -1).reverse()];
-    const fl = (q) => v(q.x, q.y * outerSign);
-    return { outline, lines, eyes, comma: comma.map(fl), commaLines: commaLines.map((l) => l.map(fl)) };
-  }
-  function spineMapper(sp) {
-    return (pt) => {
-      const f2 = frameAt(sp, pt.x);
-      const kap = sampleArr(sp, sp.kap, pt.x);
-      let y = pt.y;
-      if (kap * y > 0) {
-        const R = 1 / Math.abs(kap) * 0.9;
-        y = Math.sign(y) * R * Math.tanh(Math.abs(y) / R);
-      }
-      return add(f2.p, mul(f2.n, y));
-    };
-  }
-  function drawLeaf(ctx, r, s0, side, H, opts = {}) {
-    const { P: P2, rng } = ctx;
-    const J = P2.jitter;
-    const L = H * mix(1.6, 2.4, P2.sweep) * rng.jit(1, 0.1 * J);
-    const theta0 = (opts.theta0 ?? mix(40, 25, P2.sweep)) * DEG * rng.jit(1, 0.12 * J);
-    const tipCurl = mix(4, 30, P2.curl) * DEG;
-    const spine = leafSpine(ctx, r, s0, side, L, theta0, tipCurl);
-    if (!spine) return;
-    const Ls = spine.length;
-    const Hw = H * 0.6;
-    const roomCache = /* @__PURE__ */ new Map();
-    const innerRoom = (x) => {
-      const key = Math.round(x / 4);
-      if (roomCache.has(key)) return roomCache.get(key);
-      const q = frameAt(spine, x).p;
-      let d = Infinity;
-      for (let k = -30; k <= 30; k += 3) {
-        const ss = s0 + x * 0.9 + k * DS;
-        d = Math.min(d, dist(q, frameAt(r, ss).p) - sampleArr(r, r.hw, ss));
-      }
-      const val = Math.max(0, d - 1);
-      roomCache.set(key, val);
-      return val;
-    };
-    const env = (u) => Math.pow(Math.sin(Math.PI * clamp(0.06 + u * 0.98, 0, 1)), 0.6);
-    const outerW = (x) => Hw * env(x / Ls);
-    const innerW = (x) => Math.min(Hw * 0.55 * (opts.inner ?? 1) * env(x / Ls), Math.max(innerRoom(x) * 0.95, Hw * 0.18 * env(x / Ls)) + 1);
-    const nL = clamp(Math.round(mix(2.6, 4.2, P2.lobeDensity) + rng.range(-0.3, 0.3) + (H > lobeCap(ctx, r) * 0.8 ? 0.6 : 0)), 2, 5);
-    const wrap = Math.max(ctx.P.line, sampleArr(r, r.hw, s0) * 0.6);
-    const lf = leafFlat(ctx, Ls, side > 0 ? outerW : innerW, side > 0 ? innerW : outerW, nL, wrap, side);
-    const m = spineMapper(spine);
-    const margin = P2.line * 3;
-    const world = lf.outline.map(m);
-    const outside = world.some((q) => ctx.S.field.bdist(q) < margin) || lf.comma.some((q) => ctx.S.field.bdist(m(q)) < margin);
-    if (outside) {
-      if ((opts.tries ?? 0) < 2) drawLeaf(ctx, r, s0, side, H * 0.72, { ...opts, tries: (opts.tries ?? 0) + 1 });
-      return;
-    }
-    ctx.out.push({ paths: [lf.outline.map(m)], closed: true, fill: "paper", w: 1 });
-    for (const ln of lf.lines) ctx.out.push({ paths: [ln.map(m)], closed: false, fill: "none", w: 0.42 });
-    for (const e of lf.eyes) ctx.out.push({ paths: [e.map(m)], closed: true, fill: "ink", w: 0.4 });
-    ctx.out.push({ paths: [lf.comma.map(m)], closed: true, fill: "paper", w: 1 });
-    for (const ln of lf.commaLines) ctx.out.push({ paths: [ln.map(m)], closed: false, fill: "none", w: 0.42 });
-    const mid = [], mid2 = [];
-    const hwm = Math.max(P2.line * 0.6, wrap * 0.45);
-    for (let x = 0; x < Ls * 0.82; x += DS) {
-      const t = 1 - x / (Ls * 0.9);
-      mid.push(m(v(x, hwm * t)));
-      mid2.push(m(v(x, -hwm * t)));
-    }
-    if (mid.length > 2) {
-      ctx.out.push({ paths: [mid], closed: false, fill: "none", w: 0.5 });
-      ctx.out.push({ paths: [mid2], closed: false, fill: "none", w: 0.5 });
-    }
-  }
-  function drawLobes(ctx, r) {
-    const { P: P2, rng } = ctx;
-    const cap = lobeCap(ctx, r);
-    const J = P2.jitter;
-    let s = r.start === "open" && !r.closed ? Math.max(r.hw[0] * 4, 8) : 0;
-    if (r.start === "root") s = Math.min(r.length * 0.12, ctx.S.envCap0 * 1.6);
-    let sEnd = r.length;
-    if (r.end === "tip") sEnd = r.length * 0.7;
-    if (r.end === "eye") sEnd = r.length - Math.max(8, r.endR * 1.2);
-    if (r.closed) sEnd = r.length + s;
-    const bare = mix(0.3, 0, P2.lobeDensity);
-    const outBias = mix(1, 2.6, P2.asymmetry);
-    const grad = (s2) => {
-      const u = clamp(s2 / Math.max(1, r.length), 0, 1);
-      if (r.closed) return 1;
-      if (u < 0.3) return mix(0.75, 1, u / 0.3);
-      return r.end === "eye" ? mix(1, 0.45, (u - 0.3) / 0.7) : mix(1, 0.7, (u - 0.3) / 0.7);
-    };
-    let lastSide = 0, lastL = 0, gapDone = false;
-    let guard = 0;
-    const leaves = [];
-    while (s < sEnd && guard++ < 200) {
-      const k0 = sampleArr(r, r.kap, s + 10);
-      const nearEye = r.end === "eye" && s > r.length * 0.55;
-      const room = (side2) => Math.min(cap, (extAt(ctx, r, side2, s + 6) + extAt(ctx, r, side2, s + 25) + extAt(ctx, r, side2, s + 50)) / 3);
-      const score = (side2) => {
-        const convex = k0 * side2 < 0;
-        return room(side2) * (convex ? nearEye ? 0.5 : outBias : nearEye ? 2.5 : 1) * (side2 === lastSide ? 0.45 : 1);
-      };
-      const side = score(1) >= score(-1) ? 1 : -1;
-      if (side === lastSide && leaves.length && !gapDone) {
-        s += lastL * 0.3;
-        gapDone = true;
-        continue;
-      }
-      gapDone = false;
-      let acc = 0;
-      for (let q = 0; q < 4; q++) acc += extAt(ctx, r, side, s + q * 15);
-      const H = Math.min(cap, acc / 4 * 1.15) * grad(s) * rng.jit(1, 0.1 * J);
-      if (H < ctx.minLobe * 3) {
-        s += 6;
-        continue;
-      }
-      leaves.push({ s, side, H });
-      lastSide = side;
-      const Lleaf = H * mix(1.6, 2.4, P2.sweep);
-      lastL = Lleaf;
-      const kap = Math.abs(sampleArr(r, r.kap, s + Lleaf * 0.5));
-      let step = Lleaf * 0.62 * (1 + bare) * rng.jit(1, 0.15 * J);
-      if (kap > 1e-4) step = Math.min(step, 1.4 / kap);
-      s += Math.max(step, 10);
-    }
-    for (let i = leaves.length - 1; i >= 0; i--) drawLeaf(ctx, r, leaves[i].s, leaves[i].side, leaves[i].H);
-    if (r.end === "tip") {
-      const H = Math.max(ctx.minLobe * 2.5, Math.min(cap, r.length * 0.28));
-      const kEnd = sampleArr(r, r.kap, r.length * 0.85);
-      const side = kEnd > 0 ? -1 : 1;
-      drawLeaf(ctx, r, r.length * 0.72, side, H, { theta0: 8, inner: 1.2 });
-    }
-  }
-  function drawRib(ctx, r) {
-    const { P: P2 } = ctx;
-    const n = r.pts.length;
-    const L = [], Rr = [];
-    for (let i = 0; i < n; i++) {
-      let hw = r.hw[i];
-      if (r.start === "root") hw *= 1 + 0.5 * Math.exp(-(i * DS) / (r.hw[0] * 4));
-      L.push(add(r.pts[i], mul(r.nrm[i], hw)));
-      Rr.push(add(r.pts[i], mul(r.nrm[i], -hw)));
-    }
-    if (r.closed) {
-      ctx.out.push({ paths: [L, Rr], closed: true, fill: "paper", w: 1 });
-    } else {
-      const end = r.pts[n - 1], t = r.tan[n - 1], hwE = r.hw[n - 1];
-      const cap = [];
-      for (let a = 1; a < 8; a++) {
-        const ang = -Math.PI / 2 + a / 8 * Math.PI;
-        cap.push(add(end, add(mul(t, Math.cos(ang) * hwE * (r.end === "tip" ? 2.5 : 1)), mul(r.nrm[n - 1], -Math.sin(ang) * hwE))));
-      }
-      const poly = [...L, ...cap, ...Rr.reverse()];
-      ctx.out.push({ paths: [poly], closed: true, fill: "paper", w: 1 });
-    }
-    const minHw = 2.6;
-    if (P2.flutes && r.gen === 0 || r.axis) {
-      for (const side of [1, -1]) {
-        const seg = [];
-        for (let i = 0; i < n; i++) {
-          if (r.hw[i] < minHw || !r.closed && (i < 4 || i > n - 4)) {
-            if (seg.length > 6) ctx.out.push({ paths: [seg.slice()], closed: false, fill: "none", w: 0.42 });
-            seg.length = 0;
-            continue;
-          }
-          seg.push(add(r.pts[i], mul(r.nrm[i], side * r.hw[i] * (P2.beads ? 0.5 : 0.3))));
-        }
-        if (seg.length > 6) ctx.out.push({ paths: [seg], closed: r.closed && seg.length === n, fill: "none", w: 0.5 });
-      }
-    }
-    if (P2.beads && r.gen === 0 && r.kind !== "leaf" && !r.axis) {
-      let s = r.hw[0] * 3;
-      const sEnd = r.closed ? r.length : r.length * 0.9;
-      while (s < sEnd) {
-        const f2 = frameAt(r, s);
-        const hw = sampleArr(r, r.hw, s);
-        if (hw < 3) break;
-        const rx = hw * 0.55, ry = hw * 0.26;
-        const e = [];
-        for (let a = 0; a < 16; a++) {
-          const ang = a / 16 * Math.PI * 2;
-          e.push(add(f2.p, add(mul(f2.t, Math.cos(ang) * rx), mul(f2.n, Math.sin(ang) * ry))));
-        }
-        ctx.out.push({ paths: [e], closed: true, fill: "none", w: 0.5 });
-        s += hw * 2.1;
-      }
-    }
-  }
-  function drawTerminal(ctx, r) {
-    const { P: P2, rng } = ctx;
-    const n = r.pts.length;
-    if (r.closed || n < 3) return;
-    const end = r.pts[n - 1], t = r.tan[n - 1];
-    if (r.end === "tip") return;
-    if (r.end !== "eye" || !r.pole) return;
-    const hwE = r.hw[n - 1];
-    if (P2.terminal === "rosette") {
-      const Rr = dist(end, r.pole) + hwE * 0.6;
-      drawRosette(ctx, r.pole, Rr, rng.int(5, 8), rng.range(0, Math.PI * 2));
-    } else if (P2.terminal === "eye") {
-      const c = add(end, mul(r.nrm[n - 1], 0));
-      const rr = Math.max(hwE * 2, 2.5);
-      ctx.out.push({ paths: [circle(c, rr)], closed: true, fill: "paper", w: 1 });
-      ctx.out.push({ paths: [circle(c, rr * 0.45)], closed: true, fill: "none", w: 0.6 });
-    } else {
-      const size = Math.max(ctx.minLobe * 2, dist(end, r.pole) * 1.3);
-      drawTipFan(ctx, end, t, r.nrm[n - 1], size, r.sense, hwE);
-    }
-  }
-  function circle(c, r, n = 24) {
-    const out = [];
-    for (let i = 0; i < n; i++) out.push(add(c, fromAngle(i / n * Math.PI * 2, r)));
-    return out;
-  }
-  function drawRosette(ctx, c, R, np, a0) {
-    const { P: P2 } = ctx;
-    for (let layer = 0; layer < 2; layer++) {
-      const Rl = layer === 0 ? R : R * 0.6;
-      const off = layer === 0 ? a0 : a0 + Math.PI / np;
-      const k = 3;
-      for (let i = 0; i < np; i++) {
-        const a = off + i / np * Math.PI * 2;
-        const radial = fromAngle(a), tang = fromAngle(a - Math.PI / 2);
-        const w = 2 * Math.PI * Rl * 0.22 / np * 1.6;
-        const origin = add(c, add(mul(radial, Rl * 0.18), mul(tang, -w * 0.5)));
-        const toW = (p) => add(origin, add(mul(tang, p.x), mul(radial, p.y)));
-        const flat = lobeFlat(ctx, { h: Rl * 0.8, w, alpha: 90 * DEG, k, curl: 0.25, fan: 1.25, pointed: 0.15 });
-        ctx.out.push({ paths: [flat.outline.map(toW)], closed: true, fill: "paper", w: layer === 0 ? 1 : 0.85 });
-        if (layer === 0 && P2.veins > 0.2) for (const vn of flat.veins.slice(0, 1)) ctx.out.push({ paths: [vn.map(toW)], closed: false, fill: "none", w: 0.42 });
-      }
-    }
-    ctx.out.push({ paths: [circle(c, R * 0.24)], closed: true, fill: "paper", w: 0.9 });
-    ctx.out.push({ paths: [circle(c, R * 0.13, 16)], closed: true, fill: "none", w: 0.5 });
-    ctx.out.push({ paths: [circle(c, R * 0.05, 10)], closed: true, fill: "ink", w: 0.4 });
-  }
-  function drawTipFan(ctx, base, t, n, size, sense, hw) {
-    const { P: P2 } = ctx;
-    const curl = mix(0.1, 0.9, P2.curl) * sense;
-    const toW = (p) => add(base, add(mul(t, p.x), mul(n, p.y)));
-    const fingers = clamp(Math.round(P2.fingers), 2, 5);
-    const pts = [];
-    const w0 = Math.max(hw * 1.2, size * 0.22);
-    const startL = v(-size * 0.25, w0), startR = v(-size * 0.25, -w0);
-    const tips = [], dirs = [];
-    const spread = 95 * DEG;
-    for (let j = 0; j <= fingers; j++) {
-      const u = j / fingers;
-      const a = spread / 2 - u * spread + curl * 0.6;
-      const lenF = size * mix(0.65, 1, 1 - Math.abs(u - 0.5) * 1.6) * (1 + 0.15 * Math.sin(a) * sense);
-      tips.push(add(v(size * 0.05, 0), fromAngle(a, lenF)));
-      dirs.push(a + curl * 0.9);
-    }
-    const pnt = mix(0.3, 0.97, P2.pointed);
-    const arrive = (j) => fromAngle(dirs[j] - (1 - pnt) * Math.PI / 2);
-    const leave = (j) => fromAngle(dirs[j] + Math.PI + (1 - pnt) * Math.PI / 2);
-    const push = (seg) => {
-      if (pts.length) seg = seg.slice(1);
-      pts.push(...seg);
-    };
-    push(hermite(startL, fromAngle(70 * DEG), tips[0], arrive(0), 0.45, 0.35, 12));
-    for (let j = 0; j < fingers; j++) {
-      const am = (Math.atan2(tips[j].y, tips[j].x) + Math.atan2(tips[j + 1].y, tips[j + 1].x)) / 2;
-      const sj = fromAngle(am, size * 0.5);
-      const sd = fromAngle(am - Math.PI / 2);
-      push(hermite(tips[j], leave(j), sj, sd, 0.4, 0.3, 8));
-      push(hermite(sj, sd, tips[j + 1], arrive(j + 1), 0.3, 0.4, 8));
-    }
-    push(hermite(tips[fingers], leave(fingers), startR, fromAngle(-110 * DEG + Math.PI), 0.35, 0.45, 12));
-    ctx.out.push({ paths: [pts.map(toW)], closed: true, fill: "paper", w: 1 });
-    if (P2.veins > 0.1) {
-      const mid = Math.floor(fingers / 2);
-      for (let j = 0; j <= fingers; j++) {
-        if (P2.veins < 0.4 && j !== mid) continue;
-        const tp = tips[j];
-        const a = v(-size * 0.1, 0);
-        ctx.out.push({ paths: [hermite(a, v(1, 0), mul(tp, 0.7), norm(tp), 0.4, 0.4, 8).map(toW)], closed: false, fill: "none", w: 0.5 });
-      }
-    }
-  }
-  function drawSheath(ctx, r, i, scale) {
-    const { P: P2 } = ctx;
-    const hw = Math.max(r.hw[i], 1.5);
-    const s0 = r.s[i];
-    const reach = Math.max(hw * 2.7, ctx.minLobe * 2) * scale + (scale > 1 ? ctx.S.envCap0 * 0.25 : 0);
-    const span = reach * 0.75;
-    const k = clamp(Math.round(P2.fingers), 2, 4);
-    const back = s0 - reach * 0.55;
-    for (const side of [-1, 1]) {
-      const m0 = mapper(r, side, back);
-      const flat = lobeFlat(ctx, { h: reach, w: span, alpha: mix(48, 28, P2.sweep) * DEG, k, curl: 1.1, fan: 0.9 });
-      const drop = (p) => v(p.x, p.y - hw * 1.25 * Math.max(0, 1 - p.y / (reach * 0.35)));
-      const m = (p) => m0(drop(p));
-      ctx.out.push({ paths: [flat.outline.map(m)], closed: true, fill: "paper", w: 1 });
-      for (const vn of flat.veins) ctx.out.push({ paths: [vn.map(m)], closed: false, fill: "none", w: 0.5 });
-    }
-  }
-
-  // src/render.ts
-  var f = (n) => (Math.round(n * 10) / 10).toString();
-  function pathD(paths, closed) {
-    let d = "";
-    for (const p of paths) {
-      if (p.length < 2) continue;
-      d += "M" + f(p[0].x) + " " + f(p[0].y);
-      for (let i = 1; i < p.length; i++) d += "L" + f(p[i].x) + " " + f(p[i].y);
-      if (closed) d += "Z";
-    }
-    return d;
-  }
-  function renderSVG(P2, region, shapes, opts, debug) {
-    const { paper, ink } = opts;
-    const lw = P2.line;
-    const parts = [];
-    parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${P2.width} ${P2.height}" width="${P2.width}" height="${P2.height}">`);
-    parts.push(`<rect width="100%" height="100%" fill="${paper}"/>`);
-    parts.push(`<defs><clipPath id="clip"><path clip-rule="evenodd" d="${pathD([region.outer, ...region.inner ? [region.inner.slice().reverse()] : []], true)}"/></clipPath></defs>`);
-    parts.push(`<g clip-path="url(#clip)" stroke="${ink}" stroke-linejoin="round" stroke-linecap="round" fill="none">`);
-    for (const s of shapes) {
-      const fill = s.fill === "paper" ? paper : s.fill === "ink" ? ink : "none";
-      const rule = s.paths.length > 1 ? ' fill-rule="evenodd"' : "";
-      parts.push(`<path d="${pathD(s.paths, s.closed)}" fill="${fill}"${rule} stroke-width="${Math.round(lw * s.w * 100) / 100}"/>`);
-    }
-    parts.push("</g>");
-    if (P2.frame) {
-      for (const fr of region.frame) parts.push(`<path d="${pathD([fr], true)}" fill="none" stroke="${ink}" stroke-width="${Math.round(lw * 1.6 * 100) / 100}"/>`);
-    }
-    if (debug) parts.push(debug);
-    parts.push("</svg>");
-    return parts.join("\n");
-  }
-
-  // src/generate.ts
-  function generate(P2, opts = {}) {
-    const t0 = performance.now();
-    const S = buildStructure(P2);
-    let shapes = buildFoliage(S, P2);
-    let region = S.region;
-    const mx = S.region.mirrorX, my = S.region.mirrorY;
-    if (P2.symmetry && (mx != null || my != null)) {
-      const flip = (fx, fy) => shapes.map((s) => ({
-        ...s,
-        paths: s.paths.map((p) => p.map((q) => v(fx ? 2 * mx - q.x : q.x, fy ? 2 * my - q.y : q.y)))
-      }));
-      const all = [];
-      if (mx != null && my != null) all.push(...flip(true, true), ...flip(false, true), ...flip(true, false));
-      else if (mx != null) all.push(...flip(true, false));
-      else all.push(...flip(false, true));
-      shapes = [...all, ...shapes];
-      region = makeRegion({ ...P2, symmetry: false });
-    }
-    if (S.region.repeatX) {
-      const lam = S.region.repeatX;
-      const n = Math.ceil(P2.width / lam) + 1;
-      const all = [];
-      for (let k = -1; k <= n; k++) {
-        if (k === 0) continue;
-        all.push(...shapes.map((s) => ({ ...s, paths: s.paths.map((p) => p.map((q) => v(q.x + k * lam, q.y))) })));
-      }
-      shapes = [...all, ...shapes];
-      region = { ...S.region, outer: S.region.frame[0] };
-    }
-    let debug = "";
-    if (opts.debug) {
-      debug = S.ribs.map((r) => `<path d="M${r.pts.map((p) => p.x.toFixed(1) + " " + p.y.toFixed(1)).join("L")}" fill="none" stroke="red" stroke-width="0.6"/>`).join("");
-    }
-    const svg = renderSVG(P2, region, shapes, { paper: opts.paper ?? "#fbf8f1", ink: opts.ink ?? "#1d1a16" }, debug);
-    return { svg, ms: performance.now() - t0, ribs: S.ribs.length, shapes: shapes.length };
-  }
-
-  // src/main.ts
-  var GROUPS = [
-    {
-      title: "Layout",
-      ctls: [
-        { key: "mode", label: "Mode", kind: "select", options: [["fill", "Fill an area"], ["border", "Follow a path (border)"]] },
-        { key: "shape", label: "Shape", kind: "select", options: [["rect", "Rectangle"], ["ellipse", "Oval"], ["shield", "Shield"], ["frieze", "Straight band (border only)"]] },
-        { key: "width", label: "Width", kind: "range", min: 300, max: 1800, step: 10 },
-        { key: "height", label: "Height", kind: "range", min: 200, max: 1800, step: 10 },
-        { key: "frame", label: "Draw frame", kind: "check" }
-      ]
-    },
-    {
-      title: "Fill area",
-      show: (p) => p.mode === "fill",
-      ctls: [
-        { key: "origin", label: "Stem springs from", kind: "select", options: [["bottom-left", "Bottom left"], ["bottom", "Bottom centre"], ["left", "Left side"], ["top-left", "Top left"], ["center", "Centre (S-scroll)"]] },
-        { key: "symmetry", label: "Mirror symmetry", kind: "check", hint: "Grow the left half and mirror it, from a central calyx" },
-        { key: "scrollSize", label: "Main scroll size", kind: "range", min: 0, max: 1, step: 0.01 }
-      ]
-    },
-    {
-      title: "Border path",
-      show: (p) => p.mode === "border",
-      ctls: [
-        { key: "band", label: "Band width", kind: "range", min: 60, max: 400, step: 5 },
-        { key: "corner", label: "Corner roundness", kind: "range", min: 0, max: 1, step: 0.01 },
-        { key: "waves", label: "Wave length", kind: "range", min: 0, max: 1, step: 0.01 },
-        { key: "amplitude", label: "Wave height", kind: "range", min: 0, max: 1, step: 0.01 },
-        { key: "reverse", label: "Reverse flow", kind: "check" },
-        { key: "symmetry", label: "Mirror symmetry", kind: "check", hint: "Grow one quarter (or half) and mirror it, with motifs where the stems meet" }
-      ]
-    },
-    {
-      title: "Scrolls",
-      ctls: [
-        { key: "tightness", label: "Spiral tightness", kind: "range", min: 0, max: 1, step: 0.01 },
-        { key: "branching", label: "Branching", kind: "range", min: 0, max: 1, step: 0.01, hint: "How finely scrolls subdivide the space" },
-        { key: "leafiness", label: "Free leaves", kind: "range", min: 0, max: 1, step: 0.01, hint: "Leaves that peel off to fill the gaps" },
-        { key: "stemWidth", label: "Stem thickness", kind: "range", min: 2, max: 30, step: 0.5 },
-        { key: "terminal", label: "Scroll ends in", kind: "select", options: [["rosette", "Rosette"], ["eye", "Round eye"], ["leaf", "Curled leaf"]] },
-        { key: "sheaths", label: "Sheaths at branches", kind: "check" }
-      ]
-    },
-    {
-      title: "Leaves",
-      ctls: [
-        { key: "lobeSize", label: "Lobe size", kind: "range", min: 0, max: 1, step: 0.01 },
-        { key: "lobeDensity", label: "Lobe density", kind: "range", min: 0, max: 1, step: 0.01 },
-        { key: "fingers", label: "Fingers per lobe", kind: "range", min: 1, max: 6, step: 1 },
-        { key: "pointed", label: "Pointedness", kind: "range", min: 0, max: 1, step: 0.01 },
-        { key: "sweep", label: "Forward sweep", kind: "range", min: 0, max: 1, step: 0.01 },
-        { key: "curl", label: "Curl", kind: "range", min: 0, max: 1, step: 0.01 },
-        { key: "asymmetry", label: "Outer-side bias", kind: "range", min: 0, max: 1, step: 0.01 },
-        { key: "eyes", label: "Eye size", kind: "range", min: 0, max: 1, step: 0.01 }
-      ]
-    },
-    {
-      title: "Drawing",
-      ctls: [
-        { key: "veins", label: "Veins & pipes", kind: "range", min: 0, max: 1, step: 0.01 },
-        { key: "flutes", label: "Fluted stems", kind: "check" },
-        { key: "beads", label: "Beaded stems", kind: "check" },
-        { key: "line", label: "Line weight", kind: "range", min: 0.4, max: 4, step: 0.05 },
-        { key: "jitter", label: "Irregularity", kind: "range", min: 0, max: 1, step: 0.01 }
-      ]
-    }
-  ];
-  var P = { ...DEFAULTS, seed: newSeed() };
-  var $ = (id) => document.getElementById(id);
-  var lastSVG = "";
-  var pending = 0;
-  function fmt(c, val) {
-    if (c.kind !== "range") return "";
-    const n = val;
-    return c.step >= 1 ? String(Math.round(n)) : n.toFixed(2);
-  }
-  function buildControls() {
-    const host = $("controls");
-    host.innerHTML = "";
-    for (const g of GROUPS) {
-      const sec = document.createElement("section");
-      sec.className = "group";
-      sec.dataset.title = g.title;
-      sec.innerHTML = `<h3>${g.title}</h3>`;
-      for (const c of g.ctls) {
-        const row = document.createElement("label");
-        row.className = "row " + c.kind;
-        if (c.hint) row.title = c.hint;
-        const val = P[c.key];
-        if (c.kind === "range") {
-          row.innerHTML = `<span class="lbl">${c.label}</span><input type="range" min="${c.min}" max="${c.max}" step="${c.step}" value="${val}"><output>${fmt(c, val)}</output>`;
-          const inp = row.querySelector("input"), out = row.querySelector("output");
-          inp.addEventListener("input", () => {
-            P[c.key] = parseFloat(inp.value);
-            out.textContent = fmt(c, P[c.key]);
-            schedule();
-          });
-        } else if (c.kind === "select") {
-          row.innerHTML = `<span class="lbl">${c.label}</span><select>${c.options.map(([v2, t]) => `<option value="${v2}"${v2 === val ? " selected" : ""}>${t}</option>`).join("")}</select>`;
-          const sel = row.querySelector("select");
-          sel.addEventListener("change", () => {
-            P[c.key] = sel.value;
-            refreshVisibility();
-            schedule();
-          });
-        } else {
-          row.innerHTML = `<input type="checkbox"${val ? " checked" : ""}><span class="lbl">${c.label}</span>`;
-          const cb = row.querySelector("input");
-          cb.addEventListener("change", () => {
-            P[c.key] = cb.checked;
-            schedule();
-          });
-        }
-        sec.appendChild(row);
-      }
-      host.appendChild(sec);
-    }
-    refreshVisibility();
-  }
-  function refreshVisibility() {
-    document.querySelectorAll("section.group").forEach((sec) => {
-      const g = GROUPS.find((x) => x.title === sec.dataset.title);
-      sec.style.display = g?.show && !g.show(P) ? "none" : "";
-    });
-  }
-  function schedule() {
-    cancelAnimationFrame(pending);
-    pending = requestAnimationFrame(() => setTimeout(run, 0));
-    $("code").value = encodeParams(P);
-    $("status").textContent = "Generating\u2026";
-  }
-  function run() {
-    try {
-      const res = generate(P);
-      lastSVG = res.svg;
-      $("stage").innerHTML = res.svg;
-      $("status").textContent = `${res.ribs} stems \xB7 ${res.shapes} shapes \xB7 ${Math.round(res.ms)} ms`;
-    } catch (e) {
-      console.error(e);
-      $("status").textContent = "Error: " + e.message;
-    }
-    $("code").value = encodeParams(P);
-    $("seed").value = P.seed;
-    try {
-      history.replaceState(null, "", "#" + encodeParams(P));
-    } catch {
-    }
-  }
-  function download(name, blob) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(() => {
-      URL.revokeObjectURL(a.href);
-      a.remove();
-    }, 1e3);
-  }
-  function exportPNG() {
-    const img = new Image();
-    const scale = 3;
-    img.onload = () => {
-      const c = document.createElement("canvas");
-      c.width = P.width * scale;
-      c.height = P.height * scale;
-      const g = c.getContext("2d");
-      g.drawImage(img, 0, 0, c.width, c.height);
-      c.toBlob((b) => b && download(`acanthus-${P.seed}.png`, b), "image/png");
-    };
-    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(lastSVG);
-  }
-  function randomizeSettings() {
-    const r = new Rng(newSeed());
-    const keep = { mode: P.mode, shape: P.shape, width: P.width, height: P.height, band: P.band, frame: P.frame, line: P.line };
-    P = {
-      ...P,
-      seed: newSeed(),
-      tightness: r.range(0.2, 0.85),
-      scrollSize: r.range(0.4, 1),
-      branching: r.range(0.3, 0.9),
-      leafiness: r.range(0.3, 0.9),
-      stemWidth: r.range(5, 14),
-      lobeSize: r.range(0.3, 0.85),
-      lobeDensity: r.range(0.3, 0.8),
-      fingers: r.int(2, 5),
-      pointed: r.range(0.2, 0.95),
-      sweep: r.range(0.3, 0.9),
-      curl: r.range(0.2, 0.9),
-      asymmetry: r.range(0.2, 0.9),
-      eyes: r.range(0, 0.8),
-      veins: r.range(0.3, 1),
-      origin: r.pick(["bottom-left", "bottom", "left", "top-left", "center"]),
-      terminal: r.pick(["rosette", "eye", "leaf"]),
-      corner: r.range(0.2, 1),
-      waves: r.range(0.2, 0.8),
-      amplitude: r.range(0.3, 0.8),
-      ...keep
-    };
-    buildControls();
-    schedule();
-  }
-  function applyCode(code) {
-    const p = decodeParams(code);
-    if (!p) {
-      $("status").textContent = "That design code could not be read.";
-      return false;
-    }
-    P = p;
-    buildControls();
-    schedule();
-    return true;
-  }
-  function init() {
-    const hash = decodeURIComponent(location.hash.slice(1));
-    if (hash && decodeParams(hash)) P = decodeParams(hash);
-    buildControls();
-    $("newSeed").addEventListener("click", () => {
-      P.seed = newSeed();
-      schedule();
-    });
-    $("seed").addEventListener("change", () => {
-      P.seed = $("seed").value.trim() || newSeed();
-      schedule();
-    });
-    $("randomize").addEventListener("click", randomizeSettings);
-    $("reset").addEventListener("click", () => {
-      P = { ...DEFAULTS, seed: P.seed };
-      buildControls();
-      schedule();
-    });
-    $("copy").addEventListener("click", async () => {
-      const code = encodeParams(P);
-      try {
-        await navigator.clipboard.writeText(code);
-        $("status").textContent = "Design code copied.";
-      } catch {
-        $("code").select();
-        document.execCommand("copy");
-        $("status").textContent = "Design code copied.";
-      }
-    });
-    $("load").addEventListener("click", () => applyCode($("code").value));
-    $("code").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") applyCode($("code").value);
-    });
-    $("svg").addEventListener("click", () => download(`acanthus-${P.seed}.svg`, new Blob([lastSVG], { type: "image/svg+xml" })));
-    $("png").addEventListener("click", exportPNG);
-    run();
-  }
-  window.__acanthus = { generate, decodeParams, encodeParams, DEFAULTS, applyCode, get params() {
-    return P;
-  } };
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
-  else init();
-})();
-
+"use strict";(()=>{var Pt={seed:"acanthus",mode:"fill",shape:"rect",width:700,height:1e3,band:150,corner:.6,origin:"bottom-left",symmetry:!1,waves:.5,amplitude:.6,reverse:!1,tightness:.65,scrollSize:.75,
+branching:.55,leafiness:.6,stemWidth:9,lobeSize:.55,lobeDensity:.55,fingers:3,pointed:.35,sweep:.6,curl:.55,asymmetry:.7,eyes:.5,veins:.6,beads:!0,flutes:!0,terminal:"rosette",sheaths:!0,
+jitter:.35,line:1.3,frame:!0},le=["seed","mode","shape","width","height","band","corner","origin","symmetry","waves","amplitude","reverse","tightness","scrollSize","branching","lea\
+finess","stemWidth","lobeSize","lobeDensity","fingers","pointed","sweep","curl","asymmetry","eyes","veins","beads","flutes","terminal","sheaths","jitter","line","frame"],_t="ACN1-";
+function Te(t){let e=new TextEncoder().encode(t),n="";return e.forEach(s=>n+=String.fromCharCode(s)),btoa(n).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}function He(t){
+for(t=t.replace(/-/g,"+").replace(/_/g,"/");t.length%4;)t+="=";let e=atob(t),n=new Uint8Array(e.length);for(let s=0;s<e.length;s++)n[s]=e.charCodeAt(s);return new TextDecoder().decode(
+n)}function Lt(t){let e=le.map(n=>{let s=t[n];return typeof s=="number"?Math.round(s*1e3)/1e3:typeof s=="boolean"?s?1:0:s});return _t+Te(JSON.stringify(e))}function St(t){try{if(t=
+t.trim(),!t.startsWith(_t))return null;let e=JSON.parse(He(t.slice(_t.length)));if(!Array.isArray(e))return null;let n={...Pt};return le.forEach((s,o)=>{if(o>=e.length)return;let a=Pt[s],
+i=e[o];typeof a=="boolean"?n[s]=!!i:typeof a=="number"?typeof i=="number"&&isFinite(i)&&(n[s]=i):typeof i=="string"&&(n[s]=i)}),n}catch{return null}}var xt=class t{constructor(e){let n=1779033703,s=3144134277,o=1013904242,a=2773480762;for(let i=0;i<e.length;i++){let r=e.charCodeAt(i);n=s^Math.imul(n^r,597399067),s=o^Math.imul(s^
+r,2869860233),o=a^Math.imul(o^r,951274213),a=n^Math.imul(a^r,2716044179)}n=Math.imul(o^n>>>18,597399067),s=Math.imul(a^s>>>22,2869860233),o=Math.imul(n^o>>>17,951274213),a=Math.imul(
+s^a>>>19,2716044179),this.a=(n^s^o^a)>>>0,this.b=(s^n)>>>0,this.c=(o^n)>>>0,this.d=(a^n)>>>0;for(let i=0;i<12;i++)this.next()}next(){this.a>>>=0,this.b>>>=0,this.c>>>=0,this.d>>>=0;
+let e=this.a+this.b|0;return this.a=this.b^this.b>>>9,this.b=this.c+(this.c<<3)|0,this.c=this.c<<21|this.c>>>11,this.d=this.d+1|0,e=e+this.d|0,this.c=this.c+e|0,(e>>>0)/4294967296}range(e,n){
+return e+(n-e)*this.next()}jit(e,n){return e*(1+(this.next()*2-1)*n)}int(e,n){return Math.floor(this.range(e,n+1))}pick(e){return e[Math.floor(this.next()*e.length)]}chance(e){return this.
+next()<e}fork(e){return new t(e+":"+this.next().toString(36))}};function Ct(){let t="abcdefghijkmnpqrstuvwxyz23456789",e="",n=new Uint32Array(8);(globalThis.crypto??{getRandomValues:s=>s.
+map(()=>Math.random()*2**32)}).getRandomValues(n);for(let s=0;s<8;s++)e+=t[n[s]%t.length];return e}var x=(t,e)=>({x:t,y:e}),L=(t,e)=>({x:t.x+e.x,y:t.y+e.y}),O=(t,e)=>({x:t.x-e.x,y:t.y-e.y}),j=(t,e)=>({x:t.x*e,y:t.y*e}),Ft=(t,e)=>t.x*e.x+t.y*e.y,jt=(t,e)=>t.x*e.y-t.y*e.x,ce=t=>Math.
+hypot(t.x,t.y),J=(t,e)=>Math.hypot(t.x-e.x,t.y-e.y),T=t=>{let e=Math.hypot(t.x,t.y)||1;return{x:t.x/e,y:t.y/e}},vt=t=>({x:-t.y,y:t.x}),dt=(t,e,n)=>({x:t.x+(e.x-t.x)*n,y:t.y+(e.y-t.
+y)*n}),C=(t,e=1)=>({x:Math.cos(t)*e,y:Math.sin(t)*e});var gt=(t,e)=>{let n=Math.cos(e),s=Math.sin(e);return{x:t.x*n-t.y*s,y:t.x*s+t.y*n}},nt=(t,e,n)=>t<e?e:t>n?n:t,F=(t,e,n)=>t+(e-t)*n;function $e(t,e,n,s,o){let a=[];for(let i=0;i<=o;i++){let r=i/o,l=1-r,c=l*l*l,h=3*l*l*r,b=3*l*r*r,f=r*r*r;a.push({x:c*t.x+h*e.x+b*n.x+f*s.x,y:c*t.y+h*e.y+b*n.y+f*s.y})}return a}function B(t,e,n,s,o=.38,a=.38,i=12){
+let r=J(t,n);return $e(t,L(t,j(e,r*o)),O(n,j(s,r*a)),n,i)}function ot(t,e,n=!1){let s=n?[...t,t[0]]:t;if(s.length<2)return s.slice();let o=[s[0]],a=0;for(let i=1;i<s.length;i++){let r=s[i-
+1],l=s[i],c=J(r,l),h=e-a;for(;h<=c;)o.push(dt(r,l,h/c)),h+=e;a=c-(h-e)}if(n)J(o[o.length-1],s[0])<e*.5&&o.pop();else{let i=s[s.length-1];J(o[o.length-1],i)>e*.3?o.push(i):o[o.length-
+1]=i}return o}function Tt(t,e=1,n=!1){let s=t;for(let o=0;o<e;o++){let a=s.length,i=[];for(let r=0;r<a;r++){if(!n&&(r===0||r===a-1)){i.push(s[r]);continue}let l=s[(r-1+a)%a],c=s[r],h=s[(r+1)%a];
+i.push({x:(l.x+2*c.x+h.x)/4,y:(l.y+2*c.y+h.y)/4})}s=i}return s}function Jt(t,e){return e*2*(1.6+(3-1.6)*t.waves)}function Ht(t,e,n,s){let o=[],a=i=>s?i[e]>=n:i[e]<=n;for(let i=0;i<t.length;i++){let r=t[i],l=t[(i+1)%t.length],c=a(r),h=a(l);if(c&&
+o.push(r),c!==h){let b=(n-r[e])/(l[e]-r[e]);o.push(x(r.x+(l.x-r.x)*b,r.y+(l.y-r.y)*b))}}return o}function me(t){let e=0;for(let n=0;n<t.length;n++){let s=t[n],o=t[(n+1)%t.length];e+=
+s.x*o.y-o.x*s.y}return e/2}function $t(t,e,n,s,o,a=2){o=Math.max(0,Math.min(o,(n-t)/2,(s-e)/2));let i=[],r=(l,c,h)=>{let b=Math.max(1,Math.ceil(o*Math.PI/2/a));for(let f=0;f<=b;f++){
+let u=h+f/b*(Math.PI/2);i.push(x(l+Math.cos(u)*o,c+Math.sin(u)*o))}};return r(n-o,e+o,-Math.PI/2),r(n-o,s-o,0),r(t+o,s-o,Math.PI/2),r(t+o,e+o,Math.PI),ot(i,a,!0)}function De(t,e,n,s,o=2){
+let a=Math.max(64,Math.ceil(Math.PI*(n+s)/o)),i=[];for(let r=0;r<a;r++){let l=-Math.PI/2+r/a*Math.PI*2;i.push(x(t+Math.cos(l)*n,e+Math.sin(l)*s))}return ot(i,o,!0)}function Xe(t,e,n,s,o=2,a=6){
+let i=n-t,r=s-e,l=(t+n)/2,c=e+r*.4,h=[x(t,e),x(n,e),x(n,c)],b=40;for(let d=1;d<=b;d++){let p=d/b,m=x(n,c),g=x(n,c+(s-c)*.55),y=x(l+i*.22,s-(s-c)*.12),k=x(l,s),v=1-p;h.push(x(v*v*v*
+m.x+3*v*v*p*g.x+3*v*p*p*y.x+p*p*p*k.x,v*v*v*m.y+3*v*v*p*g.y+3*v*p*p*y.y+p*p*p*k.y))}let f=h.slice(3);for(let d=f.length-2;d>=0;d--)h.push(x(2*l-f[d].x,f[d].y));h.push(x(t,c));let u=ot(
+h,o,!0);return u=Tt(u,a,!0),ot(u,o,!0)}function he(t,e){let n=me(t)>0,s=t.length,o=[];for(let a=0;a<s;a++){let i=t[(a-1+s)%s],r=t[(a+1)%s],l=T(O(r,i)),c=n?x(l.y,-l.x):x(-l.y,l.x);o.
+push(L(t[a],j(c,e)))}return o}function yt(t){return me(t)>0?t:t.slice().reverse()}function ue(t,e,n,s,o,a){return t==="ellipse"?De((e+s)/2,(n+o)/2,(s-e)/2,(o-n)/2):t==="shield"?Xe(
+e,n,s,o,2,Math.max(2,Math.round(a/2))):$t(e,n,s,o,a)}function zt(t){let e=t.width,n=t.height,s=Math.round(Math.min(e,n)*.04),o=s,a=s,i=e-s,r=n-s,l={x0:o,y0:a,x1:i,y1:r};if(t.mode==="fill"){let m=t.shape==="frieze"?"rect":t.shape,g=yt(
+ue(m,o,a,i,r,Math.min(e,n)*.02)),y=null,k=[g];if(t.symmetry){y=e/2;let v=[],E=g.length;for(let M=0;M<E;M++){let I=g[M],w=g[(M+1)%E],P=I.x<=y,R=w.x<=y;if(P&&v.push(I),P!==R){let $=(y-
+I.x)/(w.x-I.x);v.push(x(y,I.y+(w.y-I.y)*$))}}g=yt(v)}return{bbox:l,outer:g,inner:null,frame:k,center:null,bandHalf:0,axisX:y,mirrorX:y,mirrorY:null}}let c=Math.max(40,Math.min(t.band,
+Math.min(e,n)*.42)),h=c/2;if(t.shape==="frieze"){let m=Math.min(c,n-2*s),g=n/2,y=$t(o,g-m/2,i,g+m/2,0),k=ot([x(o,g),x(i,g)],2),v={x0:o,y0:g-m/2,x1:i,y1:g+m/2};if(t.symmetry){let P=e/
+2,R=yt(Ht(y,"x",P,!0));return{bbox:{...v,x0:P},outer:R,inner:null,frame:[y],center:{pts:ot([x(P,g),x(i,g)],2),closed:!1},bandHalf:m/2,axisX:null,mirrorX:P,mirrorY:null}}let E=Jt(t,
+m/2),M=Math.min(i,o+E),I=$t(o,g-m/2,M,g+m/2,0),w=ot([x(o,g),x(M,g)],2);return{bbox:{...v,x1:M},outer:yt(I),inner:null,frame:[y],center:{pts:t.reverse?w.reverse():w,closed:!1},bandHalf:m/
+2,axisX:null,mirrorX:null,mirrorY:null,repeatX:M-o}}let b=c*(.3+t.corner*1.1),f=yt(ue(t.shape,o+h,a+h,i-h,r-h,b));t.shape!=="rect"&&(f=ot(Tt(f,4,!0),2,!0));let u,d;if(t.shape==="re\
+ct"?(u=$t(o,a,i,r,b+h),d=$t(o+c,a+c,i-c,r-c,Math.max(0,b-h))):(u=he(f,h),d=ot(Tt(he(f,-h),3,!0),2,!0)),u=yt(u),d=yt(d),t.symmetry){let m=e/2,g=n/2,y=t.shape!=="shield",k=Ht(u,"x",m,
+!0),v=Ht(d,"x",m,!0);y&&(k=Ht(k,"y",g,!1),v=Ht(v,"y",g,!1));let E=f.length,M=0,I=1/0;for(let P=0;P<E;P++){let R=Math.abs(f[P].x-m)+(f[P].y<g?0:1e6);R<I&&(I=R,M=P)}let w=[];for(let P=0;P<
+E;P++){let R=f[(M+P)%E];if(P>4&&(y?R.y>g:R.x<m))break;R.x>=m-.5&&w.push(R)}return w[0]=x(m,w[0].y),y&&(w[w.length-1]=x(w[w.length-1].x,g)),{bbox:{x0:m,y0:a,x1:i,y1:y?g:r},outer:yt(
+k),inner:v.length>2?yt(v):null,frame:[u,d],center:{pts:ot(w,2),closed:!1},bandHalf:h,axisX:null,mirrorX:m,mirrorY:y?g:null}}let p=t.reverse?f.slice().reverse():f;return{bbox:l,outer:u,
+inner:d,frame:[u,d],center:{pts:p,closed:!0},bandHalf:h,axisX:null,mirrorX:null,mirrorY:null}}var Ut=class{constructor(e,n,s,o,a){this.boundaryWeight=2.2;this.cell=a,this.ox=e-a*2,this.oy=n-a*2,this.w=Math.ceil((s-e)/a)+4,this.h=Math.ceil((o-n)/a)+4,this.occ=new Uint8Array(
+this.w*this.h),this.base=new Uint8Array(this.w*this.h),this.tabu=new Uint8Array(this.w*this.h),this.d=new Float32Array(this.w*this.h),this.bd=new Float32Array(this.w*this.h).fill(1e9),
+this.dt=new Float32Array(this.w*this.h)}markOutside(e){let{w:n,h:s}=this;this.occ.fill(1);let o=[e.outer,...e.inner?[e.inner]:[]];for(let a=0;a<s;a++){let i=this.oy+(a+.5)*this.cell,
+r=[];for(let l of o)for(let c=0,h=l.length-1;c<l.length;h=c++){let b=l[c],f=l[h];b.y>i!=f.y>i&&r.push(b.x+(i-b.y)*(f.x-b.x)/(f.y-b.y))}r.sort((l,c)=>l-c);for(let l=0;l+1<r.length;l+=
+2){let c=Math.max(0,Math.ceil((r[l]-this.ox)/this.cell-.5)),h=Math.min(n-1,Math.floor((r[l+1]-this.ox)/this.cell-.5));for(let b=c;b<=h;b++)this.occ[a*n+b]=0}}this.base.set(this.occ),
+this.edt(this.base,this.bd),this.occ.fill(0)}markDisk(e,n,s=this.occ){let o=this.cell,a=(e.x-this.ox)/o-.5,i=(e.y-this.oy)/o-.5,r=n/o,l=Math.max(0,Math.floor(a-r)),c=Math.min(this.
+w-1,Math.ceil(a+r)),h=Math.max(0,Math.floor(i-r)),b=Math.min(this.h-1,Math.ceil(i+r)),f=r*r;for(let u=h;u<=b;u++)for(let d=l;d<=c;d++){let p=d-a,m=u-i;p*p+m*m<=f&&(s[u*this.w+d]=1)}}compute(){
+this.edt(this.occ,this.d);let e=this.boundaryWeight;for(let n=0;n<this.d.length;n++){let s=this.base[n]?0:this.bd[n];this.dt[n]=Math.min(this.d[n],s),s*e<this.d[n]&&(this.d[n]=s*e)}}edt(e,n){
+let{w:s,h:o}=this,a=1e20,i=new Float64Array(Math.max(s,o)),r=new Float64Array(Math.max(s,o)),l=new Int32Array(Math.max(s,o)),c=new Float64Array(Math.max(s,o)+1),h=new Float64Array(
+s*o);for(let f=0;f<s*o;f++)h[f]=e[f]?0:a;let b=f=>{let u=0;l[0]=0,c[0]=-a,c[1]=a;for(let d=1;d<f;d++){let p=(i[d]+d*d-(i[l[u]]+l[u]*l[u]))/(2*d-2*l[u]);for(;p<=c[u];)u--,p=(i[d]+d*
+d-(i[l[u]]+l[u]*l[u]))/(2*d-2*l[u]);u++,l[u]=d,c[u]=p,c[u+1]=a}u=0;for(let d=0;d<f;d++){for(;c[u+1]<d;)u++;let p=d-l[u];r[d]=p*p+i[l[u]]}};for(let f=0;f<s;f++){for(let u=0;u<o;u++)
+i[u]=h[u*s+f];b(o);for(let u=0;u<o;u++)h[u*s+f]=r[u]}for(let f=0;f<o;f++){for(let u=0;u<s;u++)i[u]=h[f*s+u];b(s);for(let u=0;u<s;u++)n[f*s+u]=Math.min(1e9,Math.sqrt(r[u])*this.cell)}}dist(e){
+return this.sample(this.d,e)}tdist(e){return this.sample(this.dt,e)}bdist(e){return this.sample(this.bd,e)}sample(e,n){let s=(n.x-this.ox)/this.cell-.5,o=(n.y-this.oy)/this.cell-.5,
+a=Math.floor(s),i=Math.floor(o);if(a<0||i<0||a>=this.w-1||i>=this.h-1)return 0;let r=s-a,l=o-i,c=this.w,h=e[i*c+a],b=e[i*c+a+1],f=e[(i+1)*c+a],u=e[(i+1)*c+a+1];return(h*(1-r)+b*r)*
+(1-l)+(f*(1-r)+u*r)*l}inRegion(e){let n=Math.floor((e.x-this.ox)/this.cell),s=Math.floor((e.y-this.oy)/this.cell);return n<0||s<0||n>=this.w||s>=this.h?!1:this.base[s*this.w+n]===0}argmax(){
+let e=-1,n=0;for(let a=0;a<this.d.length;a++)this.tabu[a]||this.dt[a]>e&&(e=this.dt[a],n=a);let s=n%this.w,o=Math.floor(n/this.w);return{p:{x:this.ox+(s+.5)*this.cell,y:this.oy+(o+
+.5)*this.cell},r:e}}};var q=2;function Rt(t){let e=t.pts,n=e.length,s=[],o=[],a=[],i=[],r=0;for(let c=0;c<n;c++){let h=t.closed?e[(c-1+n)%n]:e[Math.max(0,c-1)],b=t.closed?e[(c+1)%n]:e[Math.min(n-1,c+1)],
+f=T(O(b,h));s.push(f),o.push(vt(f)),c>0&&(r+=J(e[c-1],e[c])),a.push(r)}for(let c=0;c<n;c++){let h=t.closed?(c-2+n)%n:Math.max(0,c-2),b=t.closed?(c+2)%n:Math.min(n-1,c+2),f=t.closed?
+q*4:Math.max(1e-6,(b-h)*q);i.push(jt(s[h],s[b])/f)}let l=r+(t.closed?J(e[n-1],e[0]):0);return{...t,tan:s,nrm:o,s:a,kap:i,length:l}}function Qt(t,e,n,s){let o=T(O(t,e));return T(O(j(
+vt(o),n),j(o,s)))}function Ot(t,e,n,s,o,a=1/0){let i=O(t,e),r=ce(i),l=Math.atan2(i.y,i.x),c=[t],h=[r],b=Math.sqrt(1+s*s),f=0,u=r,d=0;for(;u>o&&f<a&&d++<2e4;){f+=q/(u*b),u=r*Math.exp(
+-s*f);let p=l+n*f;c.push(x(e.x+Math.cos(p)*u,e.y+Math.sin(p)*u)),h.push(u)}return{pts:c,r:h}}function pe(t,e,n,s,o,a=1){let i=[],r=NaN,l=0,c=-1,h=t.pts.length;for(let b=s;b<=o;b+=a){
+let f=t.closed?(b%h+h)%h:b;if(f<0||f>=h)continue;let u=t.pts[f],d=t.tan[f],p=T(O(u,e)),m=Math.sign(jt(p,d))||1,g=T(O(j(vt(p),m),j(p,n))),y=jt(g,d);if(c>=0&&m===l&&Math.sign(y)!==Math.
+sign(r)&&Ft(g,d)>.8){let k=Math.abs(r)/(Math.abs(r)+Math.abs(y)||1),v=t.pts[c];i.push({idx:k<.5?c:f,p:L(v,j(O(u,v),k)),sigma:m})}r=y,l=m,c=f}return i}function Zt(t,e,n,s,o=.42,a=.42){
+let i=Math.max(8,Math.ceil(J(t,n)/q));return ot(B(t,e,n,s,o,a,i*2),q)}function fe(t,e,n,s,o){let a=ot(t,q,e),i=a.length,r=i*q,l=e?Math.max(2,Math.round(r/s)):Math.max(1,Math.round(
+2*r/s))/2,c=[];for(let h=0;h<i;h++){let b=a[e?(h-1+i)%i:Math.max(0,h-1)],f=a[e?(h+1)%i:Math.min(i-1,h+1)],u=vt(T(O(f,b))),d=h*q,p=n*Math.sin(d/r*l*Math.PI*2+o);c.push(L(a[h],j(u,p)))}
+return ot(c,q,e)}function Mt(t,e){let n=t.pts.length;if(t.closed){let l=t.length;e=(e%l+l)%l}let s=e/q;if(!t.closed&&s<=0){let l=t.tan[0];return{p:L(t.pts[0],j(l,e)),t:l,n:t.nrm[0],i:0}}if(!t.closed&&
+s>=n-1){let l=t.tan[n-1];return{p:L(t.pts[n-1],j(l,e-t.s[n-1])),t:l,n:t.nrm[n-1],i:n-1}}let o=Math.min(n-1,Math.floor(s)),a=Math.min(1,s-o),i=t.closed?(o+1)%n:Math.min(n-1,o+1),r=T(
+L(j(t.tan[o],1-a),j(t.tan[i],a)));return{p:L(j(t.pts[o],1-a),j(t.pts[i],a)),t:r,n:vt(r),i:o}}function lt(t,e,n){let s=e.length;if(t.closed){let r=t.length;n=(n%r+r)%r;let l=n/q,c=Math.
+floor(l)%s,h=l-Math.floor(l);return e[c]*(1-h)+e[(c+1)%s]*h}let o=nt(n/q,0,s-1),a=Math.min(s-2,Math.floor(o)),i=o-a;return s<2?e[0]:e[a]*(1-i)+e[a+1]*i}function xe(t){let e=new xt(t.seed+"|structure"),n=zt(t),s=n.bbox,o=t.mode==="border"?n.bandHalf*2:Math.min(s.x1-s.x0,s.y1-s.y0),a=nt(Math.max(s.x1-s.x0,s.y1-s.y0)/260,2,6),i=new Ut(
+s.x0,s.y0,s.x1,s.y1,a);i.markOutside(n);let r=i,l=F(.3,.13,t.tightness),c=Math.exp(-2*Math.PI*l),h=.92*(1-c)/(1+c),b=t.stemWidth/2,f=t.mode==="border"?n.bandHalf*F(.32,.6,t.lobeSize):
+o*F(.05,.11,t.lobeSize),u={region:n,ribs:[],field:i,boundary:r,scale:o,b:l,rho:h,hw0:b,envCap0:f,rng:e};t.mode==="border"?Ue(u,t):qe(u,t);let d=t.mode==="border"?n.bandHalf*F(.7,.35,
+t.branching):o*F(.2,.07,t.branching);be(u,t,"scroll",d,80);let p=t.mode==="border"?n.bandHalf*F(.62,.32,t.leafiness):o*F(.12,.045,t.leafiness);return be(u,t,"leaf",p,160),u}function ze(t,e){
+for(let n=0;n<e.pts.length;n+=2)t.field.markDisk(e.pts[n],e.env[n]);e.end==="eye"&&e.pole&&t.field.markDisk(e.pole,e.endR*1.25)}function qt(t,e){t.ribs.push(e),ze(t,e)}function Ue(t,e){
+let n=t.region.center,s=t.region.bandHalf,o=s*F(.2,.75,e.amplitude),a=t.region.repeatX?t.region.repeatX:Jt(e,s),i=t.region.mirrorX!=null,r=fe(n.pts,n.closed,o,a,i?t.rng.chance(.5)?
+0:Math.PI:t.region.repeatX?0:t.rng.range(0,Math.PI*2)),l=Math.max(t.hw0*1.8,Math.min(t.envCap0*.6,(s-o)*.4)),c=r.length,h=Rt({id:0,gen:0,kind:"main",pts:r,hw:new Array(c).fill(t.hw0),
+env:new Array(c).fill(l),closed:n.closed,parent:-1,parentIdx:0,pole:null,b:t.b,endR:0,end:i&&t.region.mirrorY!=null?"seam":"open",start:i?"root":"open",children:[],sense:0});qt(t,h),
+i&&(t.field.markDisk(r[0],s*.55),h.end==="seam"&&t.field.markDisk(r[r.length-1],s*.6))}function Oe(t,e){let n=e.region.bbox,s=n.x1-n.x0,o=n.y1-n.y0,a=(n.x0+n.x1)/2,i=(n.y0+n.y1)/2,
+r=x(0,-1);if(e.region.axisX!=null)return[{o:x(e.region.axisX,n.y1-o*.02),h:T(gt(r,-.32))}];switch(t.origin){case"bottom":return[{o:x(a,n.y1-o*.01),h:T(gt(r,e.rng.range(-.3,.3)))}];case"\
+left":return[{o:x(n.x0+s*.01,i+o*.15),h:T(gt(x(1,0),-.35))}];case"top-left":return[{o:x(n.x0+s*.12,n.y0+o*.01),h:T(gt(x(0,1),-.4))}];case"center":{let l=e.rng.range(0,Math.PI*2);return[
+{o:x(a,i),h:C(l)},{o:x(a,i),h:C(l+Math.PI)}]}case"bottom-left":default:return[{o:x(n.x0+s*.18,n.y1-o*.01),h:T(gt(r,.3))}]}}function qe(t,e){let n=Oe(e,t),s=0;if(t.region.axisX!=null){
+let o=t.region.bbox,a=o.y1-o.y0,i=t.region.axisX,r=o.y1-a*F(.45,.62,e.scrollSize),l=ot([x(i,o.y1-a*.02),x(i,r)],q),c=l.length,h=t.scale*.075,b=Rt({id:s++,gen:0,kind:"main",pts:l,hw:l.
+map((f,u)=>t.hw0*(1-.3*u/c)),env:l.map(()=>t.envCap0*.75),closed:!1,parent:-1,parentIdx:0,pole:null,b:t.b,endR:h,end:"seam",start:"open",children:[],sense:0,axis:!0});qt(t,b),t.field.
+markDisk(l[c-1],h*1.5)}for(let{o,h:a}of n){t.field.compute();let i=We(t,e,o,a,s);i&&(i.id=s++,qt(t,i))}}function Be(t,e,n,s){return n.map(o=>Math.max(t.hw0*1.2,Math.min(s,t.rho*o)))}
+function We(t,e,n,s,o){for(let a=0;a<3;a++){let i=Ge(t,e,n,s,o,a);if(i)return i}return null}function Ge(t,e,n,s,o,a){let{field:i,rng:r}=t,l=t.region.bbox,c=null,h=-1/0,b=t.envCap0*
+1.1,f=F(.55,1,e.scrollSize);for(let u=0;u<500;u++){let d=x(r.range(l.x0,l.x1),r.range(l.y0,l.y1)),p=i.tdist(d);if(p<t.scale*(.12-a*.04))continue;let m=p*r.range(.65,1.1)*f*(1-a*.15),
+g=O(n,d),y=Math.hypot(g.x,g.y);if(y<m*1.15)continue;let k=r.chance(.5)?1:-1,v=Math.acos(nt(m/y,-1,1)),E=Math.atan2(g.y,g.x)+k*v+k*r.range(.05,1.3),M=L(d,C(E,m));if(!i.inRegion(M))continue;
+let I=Qt(M,d,k,t.b);if(J(n,M)<m*.5)continue;let w=Zt(n,s,M,I,r.range(.3,.55),r.range(.3,.6)),P=Math.min(m*we(e),Me(t,e)),R=Ot(M,d,k,t.b,P),$=[...w,...R.pts.slice(1)];if($.length<20)
+continue;let H=Be(t,e,R.r,b),W=[],A=b*2.2;for(let S=0;S<w.length;S++)W.push(Math.min(H[0],b)*nt(S*q/A,.15,1));for(let S=1;S<R.pts.length;S++)W.push(H[S]);let U=!0;for(let S=0;S<$.length;S+=
+2){let G=S*q<A?W[S]*.4:W[S]*.8;if(i.dist($[S])<G){U=!1;break}}if(!U)continue;let tt=0,Q=0;for(let S=2;S<w.length-2;S++){let G=T(O(w[S],w[S-2])),V=T(O(w[S+2],w[S])),z=Math.abs(G.x*V.
+y-G.y*V.x)/(4*q);tt=Math.max(tt,z),Q+=Math.abs(Math.asin(nt(G.x*V.y-G.y*V.x,-1,1)))/2}if(tt>1/(b*(1-a*.3))||Q>Math.PI*(1.1+a*.3))continue;for(let S=0;S<R.pts.length&&U;S+=4)for(let G=0;G<
+w.length;G+=4){let V=(H[S]+W[G])*.9;if(!((w.length-G+S)*q<V*2.5)&&J(R.pts[S],w[G])<V){U=!1;break}}if(!U)continue;let X=w.length*q,_=m*m*6+X*b*.4-Math.max(0,X-t.scale*.9)*b*1.5+r.range(
+0,m*m*.6);if(_>h){let S=$.length,G=[];for(let V=0;V<S;V++){let z=V<w.length?1/0:R.r[V-w.length+1];G.push(Math.max(1,Math.min(t.hw0,z*.1)))}h=_,c=Rt({id:o,gen:0,kind:"main",pts:$,hw:G,
+env:W,closed:!1,parent:-1,parentIdx:0,pole:d,b:t.b,endR:P,end:"eye",start:"root",children:[],sense:k})}}return c}function Me(t,e){return t.scale*(e.terminal==="rosette"?F(.075,.05,
+e.tightness):F(.045,.03,e.tightness))}function we(t){return t.terminal==="rosette"?F(.3,.2,t.tightness):F(.16,.08,t.tightness)}function be(t,e,n,s,o){let{field:a,rng:i}=t;a.tabu.fill(
+0);let r=0;for(let l=0;l<o*3&&r<o;l++){a.compute();let{p:c,r:h}=a.argmax();if(h<s)break;let b=de(t,e,n,c,h,s);if(!b){let u=a.tdist(x(c.x+4,c.y))-a.tdist(x(c.x-4,c.y)),d=a.tdist(x(c.
+x,c.y+4))-a.tdist(x(c.x,c.y-4)),p=T(x(u,d));for(let m of[.35,.55]){let g=O(c,j(p,h*m)),y=a.tdist(g);if(!(y<s*.7)&&(b=de(t,e,n,g,y,s),b))break}}if(!b){a.markDisk(c,Math.max(h*.5,a.cell*
+2),a.tabu);continue}b.id=t.ribs.length,t.ribs[b.parent].children.push(b.parentIdx),qt(t,b),r++}}function de(t,e,n,s,o,a){let{field:i,rng:r}=t,l=null,c=-1/0,h=(p,m,g,y,k,v,E)=>{if(!p)
+return;let M=m.kap[g]*y<-1/(t.scale*3)?1:0,w=(n==="scroll"?k:Math.sqrt(p.length*k))*E*(1+.25*M)*(1-.3*J(v,s)/o)*r.range(.93,1.07);w>c&&(c=w,l=p)},b=p=>p.kind!=="leaf"&&!(n==="scrol\
+l"&&p.gen>=Ke(e)),f=p=>{let m=p.pts.length,g=p.closed?0:Math.ceil(p.env[0]*2.5/q),y=p.closed?m-1:Math.floor(m*(n==="leaf"?.92:.82));return[g,y]};for(let p=0;p<10;p++){let m=p===0?s:
+L(s,C(r.range(0,Math.PI*2),o*Math.sqrt(r.next())*.6)),g=i.tdist(m);if(g<o*.45)continue;let y=n==="leaf"?t.b*r.range(1.3,2.4):r.jit(t.b,.12);for(let k of t.ribs){if(!b(k))continue;let[
+v,E]=f(k);for(let M of pe(k,m,y,v,E,2)){let I=k.env[M.idx];if(n==="scroll"&&I<a*.15||k.hw[M.idx]<1.2||!ge(k,M.idx,n,I))continue;let w=J(M.p,m);w>g*1.35||w<a*.4||h(ye(t,e,n,k,M.idx,
+M.p,m,M.sigma,y,w),k,M.idx,M.sigma,w,m,1.15)}}}let u=[];for(let p of t.ribs){if(!b(p))continue;let[m,g]=f(p);for(let y=m;y<=g;y+=3){let k=J(p.pts[y],s)-p.env[y];k<o*2.2&&u.push({parent:p,
+idx:y,d:k})}}u.sort((p,m)=>p.d-m.d);let d=Math.min(u.length,200);for(let p=0;p<Math.min(48,d);p++){let{parent:m,idx:g}=u[Math.floor(Math.pow(r.next(),1.3)*d)];if(m.hw[g]<1.2||!ge(m,
+g,n,m.env[g]))continue;let y=m.pts[g],k=m.tan[g];for(let v=0;v<4;v++){let E=L(s,C(r.range(0,Math.PI*2),o*Math.sqrt(r.next())*.5)),M=i.tdist(E);if(M<o*.5)continue;let I=Math.sign(jt(
+k,O(E,y)))||1,w=n==="leaf"?t.b*r.range(1.2,2.4):r.jit(t.b,.15),P=M*(n==="leaf"?r.range(.45,1):r.range(.6,1.05));if(P<a*.4)continue;let R=O(y,E),$=Math.hypot(R.x,R.y);if($<P*1.05)continue;
+let H=Math.acos(nt(P/$,-1,1)),W=Math.atan2(R.y,R.x)+I*H+I*r.range(.03,1),A=L(E,C(W,P)),U=Qt(A,E,I,w),tt=T(O(A,y));if(Ft(U,tt)<0||Ft(k,tt)<.15||J(y,A)>P*2.2+40)continue;let Q=Zt(y,k,
+A,U,.38,.38);Ne(Q,P)&&h(ye(t,e,n,m,g,y,E,I,w,P,Q),m,g,I,P,E,1)}}return l}function Ke(t){return t.mode==="border"?1:2}function ge(t,e,n,s){let o=t.s[e];for(let a of t.children){let i=Math.
+abs(t.s[a]-o);if(t.closed&&(i=Math.min(i,t.length-i)),i<s*(n==="leaf"?1.6:2.5))return!1}return!0}function Ne(t,e){let n=0,s=0,o=0,a=0;for(let i=3;i<t.length-3;i++){let r=T(O(t[i],t[i-
+3])),l=T(O(t[i+3],t[i])),c=r.x*l.y-r.y*l.x,h=c/(3*q);Math.abs(h)>n&&(n=Math.abs(h)),s+=Math.abs(c)/3;let b=Math.abs(h)>.001?Math.sign(h):0;b&&a&&b!==a&&o++,b&&(a=b)}return n<1/(e*.55)&&
+s<Math.PI*.9&&o<=1}function ye(t,e,n,s,o,a,i,r,l,c,h=null){let{field:b}=t,f=s.gen+1,u,d=0,p=h?h[h.length-1]:a;if(n==="scroll")d=Math.max(t.hw0*1.6,Math.min(c*we(e),Me(t,e)*Math.pow(
+.8,f))),u=Ot(p,i,r,l,d);else{let H=F(1.6,3.4,e.curl);u=Ot(p,i,r,l,c*.12,H)}h&&(u={pts:[...h,...u.pts.slice(1)],r:[...h.map(()=>c),...u.r.slice(1)]});let m=u.pts.length;if(m<8)return null;
+let g=t.envCap0*Math.pow(.82,f),y=[],k=[],v=s.hw[o]*(n==="leaf"?.65:.8);for(let H=0;H<m;H++){let W=H/(m-1);n==="scroll"?(y.push(Math.max(1.5,Math.min(g,t.rho*u.r[H]))),k.push(Math.
+max(.9,Math.min(v,u.r[H]*.1)))):(y.push(Math.max(1.5,Math.min(g*1.3,c*.62)*(.45+.55*Math.sin(Math.PI*Math.min(1,.25+.85*W))))),k.push(Math.max(.6,v*(1-.85*W))))}let E=-1,M=s.pts.length,
+I=s.env[o],w=Math.max(c*1.6,60,I*2.6),P=Math.max(c*.5,16),R=m,$=0;for(let H=1;H<m;H++){let W=u.pts[H],A=H*q;if(E<0){let tt=1/0;for(let Q=-80;Q<=80;Q+=2){let X=o+Q;if(s.closed)X=(X%
+M+M)%M;else if(X<0||X>=M)continue;let _=J(W,s.pts[X]);_<tt&&(tt=_)}if(tt<I*.98){if(A>w||tt<$-3&&tt<(s.hw[o]+k[H])*1.5)return null;$=Math.max($,tt);continue}E=A}let U=Math.min(1,(A-
+E)/P);if(b.dist(W)<y[H]*U*.92-1){R=H;break}}if(E<0)return null;if(R<m&&n==="scroll"){let H=h?h.length:0,W=u.r[R];if((R>H?Math.log(c/W)/l:0)<Math.PI*1.15||W<t.hw0)return null;let U=Math.
+max(H+4,R-6);u={pts:u.pts.slice(0,U),r:u.r.slice(0,U)},y.length=U,k.length=U,d=u.r[U-1]}else if(R<m){if(R<m*.6)return null;u={pts:u.pts.slice(0,R),r:u.r.slice(0,R)},y.length=R,k.length=
+R;for(let H=0;H<R;H++)k[H]=Math.max(.6,v*(1-.85*(H/(R-1))))}return n==="leaf"&&u.pts.length*q<Math.max(c*1.2,t.scale*.06)?null:Rt({id:-1,gen:f,kind:n,pts:u.pts,hw:k,env:y,closed:!1,
+parent:s.id,parentIdx:o,pole:i,b:l,endR:d,end:n==="scroll"?"eye":"tip",start:"open",children:[],sense:r})}var Bt=class{constructor(e,n=16){this.map=new Map;this.cell=n,this.ribs=e;for(let s of e)for(let o=0;o<s.pts.length;o+=2){let a=s.pts[o],i=this.key(Math.floor(a.x/n),Math.floor(a.y/
+n)),r=this.map.get(i);r||this.map.set(i,r=[]),r.push({x:a.x,y:a.y,rib:s.id,i:o,hw:s.hw[o]})}}key(e,n){return(e+4096)*8192+(n+4096)}nearest(e,n,s,o,a){let i=this.cell,r=Math.floor(e.
+x/i),l=Math.floor(e.y/i),c=Math.ceil(a/i),h=a,b=n>=0?this.ribs[n]:null;for(let f=0;f<=c&&!((f-1)*i>h);f++)for(let u=-f;u<=f;u++)for(let d=-f;d<=f;d++){if(Math.max(Math.abs(d),Math.
+abs(u))!==f)continue;let p=this.map.get(this.key(r+d,l+u));if(p)for(let m of p){if(b&&m.rib===n){let y=Math.abs(b.s[m.i]-s);if(b.closed&&(y=Math.min(y,b.length-y)),y<o)continue}let g=Math.
+hypot(m.x-e.x,m.y-e.y)-m.hw;g<h&&(h=g)}}return h}};var Z=Math.PI/180;function Ve(t,e){let n={P:e,S:t,rng:new xt(e.seed+"|foliage"),hash:new Bt(t.ribs),out:[],minLobe:Math.max(3,t.scale*.009),ext:new Map};for(let o of t.ribs)n.ext.set(
+o.id,_e(n,o));let s=t.ribs.slice().sort((o,a)=>a.gen-o.gen||a.id-o.id);for(let o of s){if(nn(n,o),o.axis)for(let a of[.3,.62])te(n,o,Math.round((o.pts.length-1)*a),2.2);else en(n,o);
+if(sn(n,o),e.sheaths)for(let a of o.children)te(n,o,a,1);if(o.start==="root"&&n.S.region.center?ne(n,o.pts[0],n.S.region.bandHalf*.5,6,0):o.start==="root"&&te(n,o,0,n.S.region.axisX!=
+null?3.2:2.2),o.end==="seam"){let a=o.endR>0?o.endR:n.S.region.bandHalf*.5;ne(n,o.pts[o.pts.length-1],a,6,Math.PI/6)}}return n.out}function se(t,e){return t.S.envCap0*F(1.3,2.1,t.P.
+lobeSize)*Math.pow(.86,e.gen)*(e.kind==="leaf"?.85:1)}function Ye(t,e,n,s){let o=e.kap[n]*s,a=nt(Math.abs(e.kap[n])*t.S.scale*.25,0,1),i=t.P.asymmetry*a;return o>0?.5-.12*i:.5+.2*i}
+function _e(t,e){let n=e.pts.length,s=new Array(n).fill(0),o=new Array(n).fill(0),a=se(t,e)*1.1,i=t.S.boundary;for(let r=0;r<n;r+=2)for(let l of[1,-1]){let c=j(e.nrm[r],l),h=e.hw[r],
+b=e.kap[r],f=b*l>0,u=Math.abs(b)>1e-6?1/Math.abs(b):1/0,d=Ye(t,e,r,l),p=d/(1-d),m=nt(2.5*(h+a),24,Math.max(24,Math.PI*u*.85)),g=0,y=1.5;for(;y<=a&&!(f&&h+y>u*.85);){let k=L(e.pts[r],
+j(c,h+y)),v=t.hash.nearest(k,e.id,e.s[r],m,a*2+4),E=i.bdist(k);if(y>p*v||y>6*E)break;g=y;let M=Math.min(p*v-y,6*E-y)/(1+p);y+=Math.max(1.5,M*.9)}g=Math.min(g,a),(l>0?s:o)[r]=g}for(let r=1;r<
+n;r+=2){let l=Math.min(n-1,r+1);s[r]=Math.min(s[r-1],s[l]),o[r]=Math.min(o[r-1],o[l])}return{pos:ke(s,3,e.closed),neg:ke(o,3,e.closed)}}function ke(t,e,n){let s=t.length,o=t.map((a,i)=>{
+let r=1/0;for(let l=-e;l<=e;l++){let c=i+l;if(n)c=(c%s+s)%s;else if(c<0||c>=s)continue;r=Math.min(r,t[c])}return r});return o.map((a,i)=>{let r=0,l=0;for(let c=-e;c<=e;c++){let h=i+
+c;if(n)h=(h%s+s)%s;else if(h<0||h>=s)continue;r+=o[h],l++}return r/l})}function Wt(t,e,n,s){let o=t.ext.get(e.id);return lt(e,n>0?o.pos:o.neg,s)}function Je(t,e,n){return s=>{let o=n+
+s.x,a=Mt(t,o),i=lt(t,t.hw,o),r=lt(t,t.kap,o)*e,l=i*.55+s.y;if(r>1e-6){let c=1/r*.9;l=c*Math.tanh(l/c)}return L(a.p,j(a.n,e*l))}}function ve(t,e){let{P:n,rng:s}=t,o=n.jitter,{h:a,w:i,
+alpha:r,k:l}=e,c=e.pointed??n.pointed,h=F(34,62,Math.min(1,(l-1)/4))*e.fan*Z*s.jit(1,.1*o),b=h*.55,f=F(8,55,n.curl)*Z*e.curl,u=F(75,22,c)*Z,d=F(.5,.68,c),p=[],m=[];for(let V=0;V<l;V++){
+let z=l===1?1:V/(l-1);p.push(l===1?r:r+b-z*h);let rt=F(.78,1,z);V===l-1&&l>1&&(rt*=1.25),m.push(rt*s.jit(1,.07*o))}let g=C(r),y=.4,k=.24,v=.4,E=0;for(let V=0;V<l;V++)E=Math.max(E,y*
+Math.sin(r)+(k+v*m[V])*Math.sin(Math.max(p[V]-f*.3,.12)));let M=a/Math.max(.22,E),I=x(.4*i,0),w=L(I,j(g,y*M)),P=k*M,R=v*M,$=[],H=[];for(let V=0;V<l;V++){let z=l===1?1:V/(l-1),rt=f*
+(.5+.5*z),ct=L(w,C(p[V],P));$.push(L(ct,C(p[V]-rt*.45,R*m[V]))),H.push(p[V]-rt)}let W=V=>C(H[V]-u/2),A=V=>C(H[V]+Math.PI+u/2),U=x(0,0),tt=x(i,0),Q=[],X=V=>{Q.length&&(V=V.slice(1)),
+Q.push(...V)},_=T(gt(T(O($[0],U)),28*Z));X(B(U,_,$[0],W(0),.5,.45,16));for(let V=0;V<l-1;V++){let z=(p[V]+p[V+1])/2-f*.25,rt=P+R*Math.min(m[V],m[V+1])*(1-d),ct=L(w,C(z,rt)),st=C(z+
+Math.PI),K=C(z-90*Z),kt=T(L(j(st,.5),j(K,.85))),ht=T(L(j(st,-.5),j(K,.85)));X(B($[V],A(V),ct,kt,.42,.3,10)),X(B(ct,ht,$[V+1],W(V+1),.3,.5,10))}X(B($[l-1],A(l-1),tt,C(-100*Z),.5,.5,
+18));let S=[];if(n.veins>.05&&a>t.minLobe*3.5){let V=$[l-1],z=x(I.x+.05*i,.06*a),rt=L(w,C(p[l-1],P)),ct=L(rt,j(O(V,rt),.7));if(S.push(B(z,T(O(w,z)),ct,C(H[l-1]),.45,.4,16)),n.veins>
+.55)for(let st=0;st<l-1;st++){let K=L(w,C(p[st],P*.6)),kt=L(L(w,C(p[st],P)),j(O($[st],L(w,C(p[st],P))),.55));S.push(B(K,C(p[st]),kt,C(H[st]),.4,.4,8))}}let G=0;for(let V of Q)G=Math.
+max(G,V.x);return{outline:Q,veins:S,eye:null,front:tt,h:a,xmax:G,fw:Math.max(1,P*h/Math.max(1,l))}}function Qe(t,e,n,s,o,a,i){let r=Mt(e,n),l=L(r.p,j(r.n,s*lt(e,e.hw,n)*.3)),c=[l],
+h=Math.max(6,Math.round(o/q));for(let u=1;u<h;u++){let d=u/(h-1),p=Mt(e,n+d*o*.9),m=a*(1-.45*d),g=nt((d-.7)/.3,0,1);m-=i*g*g;let y=gt(p.t,s*m);if(l=L(l,j(y,q)),!t.S.field.inRegion(
+l)&&d>.4)break;c.push(l)}if(c.length<6)return null;let b=c.length,f=Math.max(t.P.line*.8,lt(e,e.hw,n)*.32);return Rt({id:-1,gen:e.gen+1,kind:"leaf",pts:c,hw:c.map((u,d)=>Math.max(t.
+P.line*.45,f*(1-.8*d/(b-1)))),env:c.map(()=>0),closed:!1,parent:e.id,parentIdx:0,pole:null,b:0,endR:0,end:"tip",start:"open",children:[],sense:s})}function Ze(t,e,n,s,o,a,i=1){let{
+P:r,rng:l}=t,c=r.jitter,h=F(100,32,r.pointed)*Z,b=F(4,40,r.curl)*Z,f=F(.75,1,r.pointed),u=[],d=[],p=e*.8,m=X=>{let _=[];for(let z=0;z<X;z++)_.push(Math.pow(.86,z)*l.jit(1,.08*c));let S=_.
+reduce((z,rt)=>z+rt,0),G=e*.03,V=[G];for(let z=0;z<X;z++)V.push(V[z]+(p-G)*_[z]/S);return V},g=(X,_)=>{let S=_!==i,G=S?Math.max(1,Math.ceil(o/2)):o,V=m(G),z=G,rt=[],ct=K=>{rt.length&&
+(K=K.slice(1)),rt.push(...K)},st=K=>K>=e-1e-6?0:Math.max(a,X(K)*.34);for(let K=0;K<=z;K++){let kt=K===z,ht=V[K],Vt=kt?e:V[K+1],It=Vt-ht,Xt=Math.max(X(ht+It*(kt?.2:.6)),1);if(Xt<t.minLobe){
+ct(B(x(ht,K===0?a:st(ht)),C(60*Z),x(Vt,st(Vt)),C(-60*Z),.5,.5,10));continue}let it=Math.round(r.fingers+(K===0?-1:0)+l.range(-.4,.4)*c);Xt<t.minLobe*6&&(it=Math.min(it,2)),S&&(it=Math.
+min(it,2)),it=nt(it,1,6);let Et=K===0?a:st(ht),Se=st(Vt),Nt=Math.max(X(ht+It*(kt?.25:.6))-Et,t.minLobe),ft=x(ht+It*.5,Et+Nt*.25),pt=[],At=[],Fe=[],Yt=[];for(let N=0;N<it;N++){let ut=it===
+1?1:N/(it-1),et=ht+It*F(.18,1.08,ut),bt=Et+Nt*F(.78,1,Math.sin(ut*Math.PI*.5))*l.jit(1,.05*c),at=x(et,bt),mt=Math.atan2(at.y-ft.y,at.x-ft.x);Yt.push(mt),pt.push(at),At.push(mt-b*(.3+
+.7*ut)-24*Z),Fe.push(J(at,ft))}ct(B(x(ht,Et),C(70*Z),pt[0],C(At[0]-h/2),.5,.45,14));for(let N=0;N<it-1;N++){let ut=(Yt[N]+Yt[N+1])/2,et=dt(pt[N],pt[N+1],.5),bt=dt(et,ft,F(.24,.36,r.
+pointed)*f),at=C(ut-Math.PI/2);ct(B(pt[N],C(At[N]+Math.PI+h/2),bt,at,.45,.3,10)),ct(B(bt,at,pt[N+1],C(At[N+1]-h/2),.3,.5,10))}if(ct(B(pt[it-1],C(At[it-1]+Math.PI+h/2),x(Vt,Se),C(-95*
+Z),.62,.55,18)),r.veins>.05&&Xt>t.minLobe*3){let N=x(ht+It*.12,Et+Nt*.05),ut=dt(ft,pt[it-1],.72);if(u.push(B(N,T(O(ft,N)),ut,T(O(pt[it-1],ft)),.45,.4,14).map(et=>x(et.x,et.y*_))),r.
+veins>.55)for(let et=0;et<it-1;et++){let bt=dt(ft,pt[et],.3),at=dt(ft,pt[et],.66);u.push([bt,at].map(mt=>x(mt.x,mt.y*_)))}}if(!S&&K<z&&r.eyes>.02&&Xt>t.minLobe*3){let N=Math.max(.8,
+It*F(.025,.06,r.eyes)),ut=x(Vt-N*.2,st(Vt)+N*.9),et=-112*Z,bt=L(ut,C(et,N*3)),at=[];at.push(...B(bt,C(et+Math.PI),L(ut,C(et+Math.PI/2,N)),C(et+Math.PI),.4,.3,8));for(let mt=1;mt<12;mt++)
+at.push(L(ut,C(et+Math.PI/2+mt/12*Math.PI,N)));at.push(...B(L(ut,C(et-Math.PI/2,N)),C(et),bt,C(et+Math.PI),.3,.4,8)),d.push(at.map(mt=>x(mt.x,mt.y*_)))}}return rt.map(K=>x(K.x,K.y*
+_))},y=g(n,1),k=g(s,-1),v=e*.8,E=y[y.length-1],M=k[k.length-1],I=[E,M],w=Math.max((e-v)*.9,t.minLobe*1.5),P=x(e-.25*w,.02*w),R=x(e+.12*w,.26*w),$=x(e-.3*w,.52*w),H=x(e-1.05*w,.3*w),
+W=x(e-.4*w,.26*w),A=[...B(P,T(x(1,.45)),R,T(x(.1,1)),.45,.45,10),...B(R,T(x(.1,1)),$,T(x(-1,.25)),.5,.45,12).slice(1),...B($,T(x(-1,.05)),H,T(x(-.85,-.5)),.5,.35,12).slice(1),...B(
+H,T(x(.97,.05)),W,T(x(1,.05)),.4,.4,10).slice(1),...B(W,T(x(.8,-.6)),P,T(x(.7,-.7)),.35,.4,8).slice(1)],U=[];for(let X of[.3,.6]){let _=dt(W,P,X*.6),S=dt($,R,.2+X*.4);U.push(B(_,T(
+x(.9,.4)),S,T(x(-.1,1)),.4,.4,8))}let tt=[...y,...I.slice(1),...k.slice(0,-1).reverse()],Q=X=>x(X.x,X.y*i);return{outline:tt,lines:u,eyes:d,comma:A.map(Q),commaLines:U.map(X=>X.map(
+Q))}}function tn(t){return e=>{let n=Mt(t,e.x),s=lt(t,t.kap,e.x),o=e.y;if(s*o>0){let a=1/Math.abs(s)*.9;o=Math.sign(o)*a*Math.tanh(Math.abs(o)/a)}return L(n.p,j(n.n,o))}}function ee(t,e,n,s,o,a={}){
+let{P:i,rng:r}=t,l=i.jitter,c=o*F(1.6,2.4,i.sweep)*r.jit(1,.1*l),h=(a.theta0??F(40,25,i.sweep))*Z*r.jit(1,.12*l),b=F(4,30,i.curl)*Z,f=Qe(t,e,n,s,c,h,b);if(!f)return;let u=f.length,
+d=o*.6,p=new Map,m=A=>{let U=Math.round(A/4);if(p.has(U))return p.get(U);let tt=Mt(f,A).p,Q=1/0;for(let _=-30;_<=30;_+=3){let S=n+A*.9+_*q;Q=Math.min(Q,J(tt,Mt(e,S).p)-lt(e,e.hw,S))}
+let X=Math.max(0,Q-1);return p.set(U,X),X},g=A=>Math.pow(Math.sin(Math.PI*nt(.06+A*.98,0,1)),.6),y=A=>d*g(A/u),k=A=>Math.min(d*.55*(a.inner??1)*g(A/u),Math.max(m(A)*.95,d*.18*g(A/u))+
+1),v=nt(Math.round(F(2.6,4.2,i.lobeDensity)+r.range(-.3,.3)+(o>se(t,e)*.8?.6:0)),2,5),E=Math.max(t.P.line,lt(e,e.hw,n)*.6),M=Ze(t,u,s>0?y:k,s>0?k:y,v,E,s),I=tn(f),w=i.line*3;if(M.outline.
+map(I).some(A=>t.S.field.bdist(A)<w)||M.comma.some(A=>t.S.field.bdist(I(A))<w)){(a.tries??0)<2&&ee(t,e,n,s,o*.72,{...a,tries:(a.tries??0)+1});return}t.out.push({paths:[M.outline.map(
+I)],closed:!0,fill:"paper",w:1});for(let A of M.lines)t.out.push({paths:[A.map(I)],closed:!1,fill:"none",w:.42});for(let A of M.eyes)t.out.push({paths:[A.map(I)],closed:!0,fill:"in\
+k",w:.4});t.out.push({paths:[M.comma.map(I)],closed:!0,fill:"paper",w:1});for(let A of M.commaLines)t.out.push({paths:[A.map(I)],closed:!1,fill:"none",w:.42});let $=[],H=[],W=Math.
+max(i.line*.6,E*.45);for(let A=0;A<u*.82;A+=q){let U=1-A/(u*.9);$.push(I(x(A,W*U))),H.push(I(x(A,-W*U)))}$.length>2&&(t.out.push({paths:[$],closed:!1,fill:"none",w:.5}),t.out.push(
+{paths:[H],closed:!1,fill:"none",w:.5}))}function en(t,e){let{P:n,rng:s}=t,o=se(t,e),a=n.jitter,i=e.start==="open"&&!e.closed?Math.max(e.hw[0]*4,8):0;e.start==="root"&&(i=Math.min(e.length*.12,t.S.envCap0*1.6));let r=e.length;
+e.end==="tip"&&(r=e.length*.7),e.end==="eye"&&(r=e.length-Math.max(8,e.endR*1.2)),e.closed&&(r=e.length+i);let l=F(.3,0,n.lobeDensity),c=F(1,2.6,n.asymmetry),h=m=>{let g=nt(m/Math.
+max(1,e.length),0,1);return e.closed?1:g<.3?F(.75,1,g/.3):e.end==="eye"?F(1,.45,(g-.3)/.7):F(1,.7,(g-.3)/.7)},b=0,f=0,u=!1,d=0,p=[];for(;i<r&&d++<200;){let m=lt(e,e.kap,i+10),g=e.end===
+"eye"&&i>e.length*.55,y=R=>Math.min(o,(Wt(t,e,R,i+6)+Wt(t,e,R,i+25)+Wt(t,e,R,i+50))/3),k=R=>{let $=m*R<0;return y(R)*($?g?.5:c:g?2.5:1)*(R===b?.45:1)},v=k(1)>=k(-1)?1:-1;if(v===b&&
+p.length&&!u){i+=f*.3,u=!0;continue}u=!1;let E=0;for(let R=0;R<4;R++)E+=Wt(t,e,v,i+R*15);let M=Math.min(o,E/4*1.15)*h(i)*s.jit(1,.1*a);if(M<t.minLobe*3){i+=6;continue}p.push({s:i,side:v,
+H:M}),b=v;let I=M*F(1.6,2.4,n.sweep);f=I;let w=Math.abs(lt(e,e.kap,i+I*.5)),P=I*.62*(1+l)*s.jit(1,.15*a);w>1e-4&&(P=Math.min(P,1.4/w)),i+=Math.max(P,10)}for(let m=p.length-1;m>=0;m--)
+ee(t,e,p[m].s,p[m].side,p[m].H);if(e.end==="tip"){let m=Math.max(t.minLobe*2.5,Math.min(o,e.length*.28)),y=lt(e,e.kap,e.length*.85)>0?-1:1;ee(t,e,e.length*.72,y,m,{theta0:8,inner:1.2})}}function nn(t,e){let{P:n}=t,s=e.pts.length,o=[],a=[];for(let r=0;r<s;r++){let l=e.hw[r];e.start==="root"&&(l*=1+.5*Math.exp(-(r*q)/(e.hw[0]*4))),o.push(L(e.pts[r],j(e.nrm[r],l))),a.
+push(L(e.pts[r],j(e.nrm[r],-l)))}if(e.closed)t.out.push({paths:[o,a],closed:!0,fill:"paper",w:1});else{let r=e.pts[s-1],l=e.tan[s-1],c=e.hw[s-1],h=[];for(let f=1;f<8;f++){let u=-Math.
+PI/2+f/8*Math.PI;h.push(L(r,L(j(l,Math.cos(u)*c*(e.end==="tip"?2.5:1)),j(e.nrm[s-1],-Math.sin(u)*c))))}let b=[...o,...h,...a.reverse()];t.out.push({paths:[b],closed:!0,fill:"paper",
+w:1})}let i=2.6;if(n.flutes&&e.gen===0||e.axis)for(let r of[1,-1]){let l=[];for(let c=0;c<s;c++){if(e.hw[c]<i||!e.closed&&(c<4||c>s-4)){l.length>6&&t.out.push({paths:[l.slice()],closed:!1,
+fill:"none",w:.42}),l.length=0;continue}l.push(L(e.pts[c],j(e.nrm[c],r*e.hw[c]*(n.beads?.5:.3))))}l.length>6&&t.out.push({paths:[l],closed:e.closed&&l.length===s,fill:"none",w:.5})}
+if(n.beads&&e.gen===0&&e.kind!=="leaf"&&!e.axis){let r=e.hw[0]*3,l=e.closed?e.length:e.length*.9;for(;r<l;){let c=Mt(e,r),h=lt(e,e.hw,r);if(h<3)break;let b=h*.55,f=h*.26,u=[];for(let d=0;d<
+16;d++){let p=d/16*Math.PI*2;u.push(L(c.p,L(j(c.t,Math.cos(p)*b),j(c.n,Math.sin(p)*f))))}t.out.push({paths:[u],closed:!0,fill:"none",w:.5}),r+=h*2.1}}}function sn(t,e){let{P:n,rng:s}=t,
+o=e.pts.length;if(e.closed||o<3)return;let a=e.pts[o-1],i=e.tan[o-1];if(e.end==="tip"||e.end!=="eye"||!e.pole)return;let r=e.hw[o-1];if(n.terminal==="rosette"){let l=J(a,e.pole)+r*
+.6;ne(t,e.pole,l,s.int(5,8),s.range(0,Math.PI*2))}else if(n.terminal==="eye"){let l=L(a,j(e.nrm[o-1],0)),c=Math.max(r*2,2.5);t.out.push({paths:[Dt(l,c)],closed:!0,fill:"paper",w:1}),
+t.out.push({paths:[Dt(l,c*.45)],closed:!0,fill:"none",w:.6})}else{let l=Math.max(t.minLobe*2,J(a,e.pole)*1.3);on(t,a,i,e.nrm[o-1],l,e.sense,r)}}function Dt(t,e,n=24){let s=[];for(let o=0;o<
+n;o++)s.push(L(t,C(o/n*Math.PI*2,e)));return s}function ne(t,e,n,s,o){let{P:a}=t;for(let i=0;i<2;i++){let r=i===0?n:n*.6,l=i===0?o:o+Math.PI/s,c=3;for(let h=0;h<s;h++){let b=l+h/s*
+Math.PI*2,f=C(b),u=C(b-Math.PI/2),d=2*Math.PI*r*.22/s*1.6,p=L(e,L(j(f,r*.18),j(u,-d*.5))),m=y=>L(p,L(j(u,y.x),j(f,y.y))),g=ve(t,{h:r*.8,w:d,alpha:90*Z,k:c,curl:.25,fan:1.25,pointed:.15});
+if(t.out.push({paths:[g.outline.map(m)],closed:!0,fill:"paper",w:i===0?1:.85}),i===0&&a.veins>.2)for(let y of g.veins.slice(0,1))t.out.push({paths:[y.map(m)],closed:!1,fill:"none",
+w:.42})}}t.out.push({paths:[Dt(e,n*.24)],closed:!0,fill:"paper",w:.9}),t.out.push({paths:[Dt(e,n*.13,16)],closed:!0,fill:"none",w:.5}),t.out.push({paths:[Dt(e,n*.05,10)],closed:!0,
+fill:"ink",w:.4})}function on(t,e,n,s,o,a,i){let{P:r}=t,l=F(.1,.9,r.curl)*a,c=M=>L(e,L(j(n,M.x),j(s,M.y))),h=nt(Math.round(r.fingers),2,5),b=[],f=Math.max(i*1.2,o*.22),u=x(-o*.25,f),d=x(-o*.25,-f),p=[],
+m=[],g=95*Z;for(let M=0;M<=h;M++){let I=M/h,w=g/2-I*g+l*.6,P=o*F(.65,1,1-Math.abs(I-.5)*1.6)*(1+.15*Math.sin(w)*a);p.push(L(x(o*.05,0),C(w,P))),m.push(w+l*.9)}let y=F(.3,.97,r.pointed),
+k=M=>C(m[M]-(1-y)*Math.PI/2),v=M=>C(m[M]+Math.PI+(1-y)*Math.PI/2),E=M=>{b.length&&(M=M.slice(1)),b.push(...M)};E(B(u,C(70*Z),p[0],k(0),.45,.35,12));for(let M=0;M<h;M++){let I=(Math.
+atan2(p[M].y,p[M].x)+Math.atan2(p[M+1].y,p[M+1].x))/2,w=C(I,o*.5),P=C(I-Math.PI/2);E(B(p[M],v(M),w,P,.4,.3,8)),E(B(w,P,p[M+1],k(M+1),.3,.4,8))}if(E(B(p[h],v(h),d,C(-110*Z+Math.PI),
+.35,.45,12)),t.out.push({paths:[b.map(c)],closed:!0,fill:"paper",w:1}),r.veins>.1){let M=Math.floor(h/2);for(let I=0;I<=h;I++){if(r.veins<.4&&I!==M)continue;let w=p[I],P=x(-o*.1,0);
+t.out.push({paths:[B(P,x(1,0),j(w,.7),T(w),.4,.4,8).map(c)],closed:!1,fill:"none",w:.5})}}}function te(t,e,n,s){let{P:o}=t,a=Math.max(e.hw[n],1.5),i=e.s[n],r=Math.max(a*2.7,t.minLobe*
+2)*s+(s>1?t.S.envCap0*.25:0),l=r*.75,c=nt(Math.round(o.fingers),2,4),h=i-r*.55;for(let b of[-1,1]){let f=Je(e,b,h),u=ve(t,{h:r,w:l,alpha:F(48,28,o.sweep)*Z,k:c,curl:1.1,fan:.9}),d=m=>x(
+m.x,m.y-a*1.25*Math.max(0,1-m.y/(r*.35))),p=m=>f(d(m));t.out.push({paths:[u.outline.map(p)],closed:!0,fill:"paper",w:1});for(let m of u.veins)t.out.push({paths:[m.map(p)],closed:!1,
+fill:"none",w:.5})}}var Gt=t=>(Math.round(t*10)/10).toString();function oe(t,e){let n="";for(let s of t)if(!(s.length<2)){n+="M"+Gt(s[0].x)+" "+Gt(s[0].y);for(let o=1;o<s.length;o++)n+="L"+Gt(s[o].x)+
+" "+Gt(s[o].y);e&&(n+="Z")}return n}function Re(t,e,n,s,o){let{paper:a,ink:i}=s,r=t.line,l=[];l.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${t.width} ${t.height}" w\
+idth="${t.width}" height="${t.height}">`),l.push(`<rect width="100%" height="100%" fill="${a}"/>`),l.push(`<defs><clipPath id="clip"><path clip-rule="evenodd" d="${oe([e.outer,...e.
+inner?[e.inner.slice().reverse()]:[]],!0)}"/></clipPath></defs>`),l.push(`<g clip-path="url(#clip)" stroke="${i}" stroke-linejoin="round" stroke-linecap="round" fill="none">`);for(let c of n){
+let h=c.fill==="paper"?a:c.fill==="ink"?i:"none",b=c.paths.length>1?' fill-rule="evenodd"':"";l.push(`<path d="${oe(c.paths,c.closed)}" fill="${h}"${b} stroke-width="${Math.round(r*
+c.w*100)/100}"/>`)}if(l.push("</g>"),t.frame)for(let c of e.frame)l.push(`<path d="${oe([c],!0)}" fill="none" stroke="${i}" stroke-width="${Math.round(r*1.6*100)/100}"/>`);return o&&
+l.push(o),l.push("</svg>"),l.join(`
+`)}function re(t,e={}){let n=performance.now(),s=xe(t),o=Ve(s,t),a=s.region,i=s.region.mirrorX,r=s.region.mirrorY;if(t.symmetry&&(i!=null||r!=null)){let h=(f,u)=>o.map(d=>({...d,paths:d.
+paths.map(p=>p.map(m=>x(f?2*i-m.x:m.x,u?2*r-m.y:m.y)))})),b=[];i!=null&&r!=null?b.push(...h(!0,!0),...h(!1,!0),...h(!0,!1)):i!=null?b.push(...h(!0,!1)):b.push(...h(!1,!0)),o=[...b,
+...o],a=zt({...t,symmetry:!1})}if(s.region.repeatX){let h=s.region.repeatX,b=Math.ceil(t.width/h)+1,f=[];for(let u=-1;u<=b;u++)u!==0&&f.push(...o.map(d=>({...d,paths:d.paths.map(p=>p.
+map(m=>x(m.x+u*h,m.y)))})));o=[...f,...o],a={...s.region,outer:s.region.frame[0]}}let l="";return e.debug&&(l=s.ribs.map(h=>`<path d="M${h.pts.map(b=>b.x.toFixed(1)+" "+b.y.toFixed(
+1)).join("L")}" fill="none" stroke="red" stroke-width="0.6"/>`).join("")),{svg:Re(t,a,o,{paper:e.paper??"#fbf8f1",ink:e.ink??"#1d1a16"},l),ms:performance.now()-n,ribs:s.ribs.length,
+shapes:o.length}}var je=[{title:"Layout",ctls:[{key:"mode",label:"Mode",kind:"select",options:[["fill","Fill an area"],["border","Follow a path (border)"]]},{key:"shape",label:"Shape",kind:"select",
+options:[["rect","Rectangle"],["ellipse","Oval"],["shield","Shield"],["frieze","Straight band (border only)"]]},{key:"width",label:"Width",kind:"range",min:300,max:1800,step:10},{key:"\
+height",label:"Height",kind:"range",min:200,max:1800,step:10},{key:"frame",label:"Draw frame",kind:"check"}]},{title:"Fill area",show:t=>t.mode==="fill",ctls:[{key:"origin",label:"\
+Stem springs from",kind:"select",options:[["bottom-left","Bottom left"],["bottom","Bottom centre"],["left","Left side"],["top-left","Top left"],["center","Centre (S-scroll)"]]},{key:"\
+symmetry",label:"Mirror symmetry",kind:"check",hint:"Grow the left half and mirror it, from a central calyx"},{key:"scrollSize",label:"Main scroll size",kind:"range",min:0,max:1,step:.01}]},
+{title:"Border path",show:t=>t.mode==="border",ctls:[{key:"band",label:"Band width",kind:"range",min:60,max:400,step:5},{key:"corner",label:"Corner roundness",kind:"range",min:0,max:1,
+step:.01},{key:"waves",label:"Wave length",kind:"range",min:0,max:1,step:.01},{key:"amplitude",label:"Wave height",kind:"range",min:0,max:1,step:.01},{key:"reverse",label:"Reverse \
+flow",kind:"check"},{key:"symmetry",label:"Mirror symmetry",kind:"check",hint:"Grow one quarter (or half) and mirror it, with motifs where the stems meet"}]},{title:"Scrolls",ctls:[
+{key:"tightness",label:"Spiral tightness",kind:"range",min:0,max:1,step:.01},{key:"branching",label:"Branching",kind:"range",min:0,max:1,step:.01,hint:"How finely scrolls subdivide\
+ the space"},{key:"leafiness",label:"Free leaves",kind:"range",min:0,max:1,step:.01,hint:"Leaves that peel off to fill the gaps"},{key:"stemWidth",label:"Stem thickness",kind:"rang\
+e",min:2,max:30,step:.5},{key:"terminal",label:"Scroll ends in",kind:"select",options:[["rosette","Rosette"],["eye","Round eye"],["leaf","Curled leaf"]]},{key:"sheaths",label:"Shea\
+ths at branches",kind:"check"}]},{title:"Leaves",ctls:[{key:"lobeSize",label:"Lobe size",kind:"range",min:0,max:1,step:.01},{key:"lobeDensity",label:"Lobe density",kind:"range",min:0,
+max:1,step:.01},{key:"fingers",label:"Fingers per lobe",kind:"range",min:1,max:6,step:1},{key:"pointed",label:"Pointedness",kind:"range",min:0,max:1,step:.01},{key:"sweep",label:"F\
+orward sweep",kind:"range",min:0,max:1,step:.01},{key:"curl",label:"Curl",kind:"range",min:0,max:1,step:.01},{key:"asymmetry",label:"Outer-side bias",kind:"range",min:0,max:1,step:.01},
+{key:"eyes",label:"Eye size",kind:"range",min:0,max:1,step:.01}]},{title:"Drawing",ctls:[{key:"veins",label:"Veins & pipes",kind:"range",min:0,max:1,step:.01},{key:"flutes",label:"\
+Fluted stems",kind:"check"},{key:"beads",label:"Beaded stems",kind:"check"},{key:"line",label:"Line weight",kind:"range",min:.4,max:4,step:.05},{key:"jitter",label:"Irregularity",kind:"\
+range",min:0,max:1,step:.01}]}],D={...Pt,seed:Ct()},Y=t=>document.getElementById(t),ae="",Ie=0;function Pe(t,e){if(t.kind!=="range")return"";let n=e;return t.step>=1?String(Math.round(
+n)):n.toFixed(2)}function Kt(){let t=Y("controls");t.innerHTML="";for(let e of je){let n=document.createElement("section");n.className="group",n.dataset.title=e.title,n.innerHTML=`\
+<h3>${e.title}</h3>`;for(let s of e.ctls){let o=document.createElement("label");o.className="row "+s.kind,s.hint&&(o.title=s.hint);let a=D[s.key];if(s.kind==="range"){o.innerHTML=`\
+<span class="lbl">${s.label}</span><input type="range" min="${s.min}" max="${s.max}" step="${s.step}" value="${a}"><output>${Pe(s,a)}</output>`;let i=o.querySelector("input"),r=o.querySelector(
+"output");i.addEventListener("input",()=>{D[s.key]=parseFloat(i.value),r.textContent=Pe(s,D[s.key]),wt()})}else if(s.kind==="select"){o.innerHTML=`<span class="lbl">${s.label}</spa\
+n><select>${s.options.map(([r,l])=>`<option value="${r}"${r===a?" selected":""}>${l}</option>`).join("")}</select>`;let i=o.querySelector("select");i.addEventListener("change",()=>{
+D[s.key]=i.value,Le(),wt()})}else{o.innerHTML=`<input type="checkbox"${a?" checked":""}><span class="lbl">${s.label}</span>`;let i=o.querySelector("input");i.addEventListener("chan\
+ge",()=>{D[s.key]=i.checked,wt()})}n.appendChild(o)}t.appendChild(n)}Le()}function Le(){document.querySelectorAll("section.group").forEach(t=>{let e=je.find(n=>n.title===t.dataset.
+title);t.style.display=e?.show&&!e.show(D)?"none":""})}function wt(){cancelAnimationFrame(Ie),Ie=requestAnimationFrame(()=>setTimeout(Ee,0)),Y("code").value=Lt(D),Y("status").textContent=
+"Generating\u2026"}function Ee(){try{let t=re(D);ae=t.svg,Y("stage").innerHTML=t.svg,Y("status").textContent=`${t.ribs} stems \xB7 ${t.shapes} shapes \xB7 ${Math.round(t.ms)} ms`}catch(t){
+console.error(t),Y("status").textContent="Error: "+t.message}Y("code").value=Lt(D),Y("seed").value=D.seed;try{history.replaceState(null,"","#"+Lt(D))}catch{}}function Ae(t,e){let n=document.
+createElement("a");n.href=URL.createObjectURL(e),n.download=t,document.body.appendChild(n),n.click(),setTimeout(()=>{URL.revokeObjectURL(n.href),n.remove()},1e3)}function rn(){let t=new Image,
+e=3;t.onload=()=>{let n=document.createElement("canvas");n.width=D.width*e,n.height=D.height*e,n.getContext("2d").drawImage(t,0,0,n.width,n.height),n.toBlob(o=>o&&Ae(`acanthus-${D.
+seed}.png`,o),"image/png")},t.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(ae)}function an(){let t=new xt(Ct()),e={mode:D.mode,shape:D.shape,width:D.width,height:D.height,
+band:D.band,frame:D.frame,line:D.line};D={...D,seed:Ct(),tightness:t.range(.2,.85),scrollSize:t.range(.4,1),branching:t.range(.3,.9),leafiness:t.range(.3,.9),stemWidth:t.range(5,14),
+lobeSize:t.range(.3,.85),lobeDensity:t.range(.3,.8),fingers:t.int(2,5),pointed:t.range(.2,.95),sweep:t.range(.3,.9),curl:t.range(.2,.9),asymmetry:t.range(.2,.9),eyes:t.range(0,.8),
+veins:t.range(.3,1),origin:t.pick(["bottom-left","bottom","left","top-left","center"]),terminal:t.pick(["rosette","eye","leaf"]),corner:t.range(.2,1),waves:t.range(.2,.8),amplitude:t.
+range(.3,.8),...e},Kt(),wt()}function ie(t){let e=St(t);return e?(D=e,Kt(),wt(),!0):(Y("status").textContent="That design code could not be read.",!1)}function Ce(){let t=decodeURIComponent(
+location.hash.slice(1));t&&St(t)&&(D=St(t)),Kt(),Y("newSeed").addEventListener("click",()=>{D.seed=Ct(),wt()}),Y("seed").addEventListener("change",()=>{D.seed=Y("seed").value.trim()||
+Ct(),wt()}),Y("randomize").addEventListener("click",an),Y("reset").addEventListener("click",()=>{D={...Pt,seed:D.seed},Kt(),wt()}),Y("copy").addEventListener("click",async()=>{let e=Lt(
+D);try{await navigator.clipboard.writeText(e),Y("status").textContent="Design code copied."}catch{Y("code").select(),document.execCommand("copy"),Y("status").textContent="Design co\
+de copied."}}),Y("load").addEventListener("click",()=>ie(Y("code").value)),Y("code").addEventListener("keydown",e=>{e.key==="Enter"&&ie(Y("code").value)}),Y("svg").addEventListener(
+"click",()=>Ae(`acanthus-${D.seed}.svg`,new Blob([ae],{type:"image/svg+xml"}))),Y("png").addEventListener("click",rn),Ee()}window.__acanthus={generate:re,decodeParams:St,encodeParams:Lt,
+DEFAULTS:Pt,applyCode:ie,get params(){return D}};document.readyState==="loading"?document.addEventListener("DOMContentLoaded",Ce):Ce();})();
 </script>
 </body>
 </html>

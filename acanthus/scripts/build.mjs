@@ -11,11 +11,13 @@ const res = await build({
   bundle: true,
   format: 'iife',
   target: 'es2020',
-  minify: false,
+  minify: true,
+  lineLimit: 180,
   write: false,
   legalComments: 'none',
 });
-const js = res.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+// minified with short lines; the readable source is in src/
+const js = res.outputFiles[0].text.replace(/<\/script/gi, '<\\/script').trim();
 const tpl = readFileSync(join(root, 'src/template.html'), 'utf8');
 const html = tpl.replace('<script>/*APP*/</script>', () => `<script>\n${js}\n</script>`);
 writeFileSync(join(root, 'Acanthus.html'), html);
