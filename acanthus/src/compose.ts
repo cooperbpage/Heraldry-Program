@@ -50,7 +50,7 @@ export function buildStructure(P: Params): Structure {
   const rho = (0.92 * (1 - q)) / (1 + q);
   const hw0 = P.stemWidth / 2;
   const envCap0 = P.mode === 'border'
-    ? region.bandHalf * mix(0.3, 0.55, P.lobeSize)
+    ? region.bandHalf * mix(0.32, 0.6, P.lobeSize)
     : scale * mix(0.05, 0.11, P.lobeSize);
 
   const S: Structure = { region, ribs: [], field, boundary, scale, b, rho, hw0, envCap0, rng };
@@ -60,12 +60,12 @@ export function buildStructure(P: Params): Structure {
 
   // branch scrolls fill the big voids, then free leaves fill what is left
   const minScroll = P.mode === 'border'
-    ? region.bandHalf * mix(0.75, 0.38, P.branching)
-    : scale * mix(0.17, 0.05, P.branching);
+    ? region.bandHalf * mix(0.95, 0.5, P.branching)
+    : scale * mix(0.2, 0.07, P.branching);
   grow(S, P, 'scroll', minScroll, 80);
   const minLeaf = P.mode === 'border'
-    ? region.bandHalf * mix(0.42, 0.16, P.leafiness)
-    : scale * mix(0.075, 0.022, P.leafiness);
+    ? region.bandHalf * mix(0.62, 0.32, P.leafiness)
+    : scale * mix(0.12, 0.045, P.leafiness);
   grow(S, P, 'leaf', minLeaf, 160);
   return S;
 }
@@ -86,17 +86,23 @@ function addRib(S: Structure, r: Rib) {
 function buildBorderRoot(S: Structure, P: Params) {
   const c = S.region.center!;
   const half = S.region.bandHalf;
-  const amp = half * mix(0.15, 0.6, P.amplitude);
-  const lambda = half * 2 * mix(1.5, 3.6, P.waves);
-  const pts = wavePath(c.pts, c.closed, amp, lambda, S.rng.range(0, Math.PI * 2));
+  const amp = half * mix(0.2, 0.75, P.amplitude);
+  const lambda = half * 2 * mix(1.6, 3.0, P.waves);
+  const sym = S.region.mirrorX != null;
+  const pts = wavePath(c.pts, c.closed, amp, lambda, sym ? (S.rng.chance(0.5) ? 0 : Math.PI) : S.rng.range(0, Math.PI * 2));
   const env = Math.max(S.hw0 * 1.8, Math.min(S.envCap0 * 0.6, (half - amp) * 0.4));
   const n = pts.length;
   const rib = finalize({
     id: 0, gen: 0, kind: 'main', pts, hw: new Array(n).fill(S.hw0), env: new Array(n).fill(env),
-    closed: c.closed, parent: -1, parentIdx: 0, pole: null, b: S.b, endR: 0, end: 'open', start: 'open',
-    children: [], sense: 0,
+    closed: c.closed, parent: -1, parentIdx: 0, pole: null, b: S.b, endR: 0, end: sym && S.region.mirrorY != null ? 'seam' : 'open',
+    start: sym ? 'root' : 'open', children: [], sense: 0,
   });
   addRib(S, rib);
+  // the seams where mirrored stems meet carry a motif: reserve room for it
+  if (sym) {
+    S.field.markDisk(pts[0], half * 0.55);
+    if (rib.end === 'seam') S.field.markDisk(pts[pts.length - 1], half * 0.6);
+  }
 }
 
 function originFor(P: Params, S: Structure): { o: V; h: V }[] {
@@ -123,6 +129,21 @@ function originFor(P: Params, S: Structure): { o: V; h: V }[] {
 function buildFillRoots(S: Structure, P: Params) {
   const origins = originFor(P, S);
   let id = 0;
+  if (S.region.axisX != null) {
+    // central axial motif: an upright stem on the axis ending in a rosette
+    const bb = S.region.bbox, H = bb.y1 - bb.y0;
+    const x = S.region.axisX;
+    const top = bb.y1 - H * mix(0.45, 0.62, P.scrollSize);
+    const pts = resample([v(x, bb.y1 - H * 0.02), v(x, top)], DS);
+    const n = pts.length;
+    const endR = S.scale * 0.075;
+    const axis = finalize({
+      id: id++, gen: 0, kind: 'main', pts, hw: pts.map((_, i) => S.hw0 * (1 - 0.3 * i / n)), env: pts.map(() => S.envCap0 * 0.75),
+      closed: false, parent: -1, parentIdx: 0, pole: null, b: S.b, endR, end: 'seam', start: 'open', children: [], sense: 0,
+    });
+    addRib(S, axis);
+    S.field.markDisk(pts[n - 1], endR * 1.5);
+  }
   for (const { o, h } of origins) {
     S.field.compute();
     const r = bestRoot(S, P, o, h, id);
@@ -193,8 +214,11 @@ function bestRootTry(S: Structure, P: Params, o: V, h: V, id: number, relax: num
     if (maxK > 1 / (cap * (1.0 - relax * 0.3)) || turn > Math.PI * (1.1 + relax * 0.3)) continue;
     // lead-in vs spiral self clearance
     for (let i = 0; i < sp.pts.length && ok; i += 4) {
-      for (let j = 0; j < lead.length - 30; j += 4) {
-        if (dist(sp.pts[i], lead[j]) < (spEnv[i] + env[j]) * 0.9) { ok = false; break; }
+      for (let j = 0; j < lead.length; j += 4) {
+        const need = (spEnv[i] + env[j]) * 0.9;
+        const arcSep = (lead.length - j + i) * DS;
+        if (arcSep < need * 2.5) continue;
+        if (dist(sp.pts[i], lead[j]) < need) { ok = false; break; }
       }
     }
     if (!ok) continue;
@@ -345,7 +369,7 @@ function search(S: Structure, P: Params, kind: RibKind, c0: V, D0: number, minR:
   return best;
 }
 
-function maxGen(P: Params) { return P.mode === 'border' ? 2 : 4; }
+function maxGen(P: Params) { return P.mode === 'border' ? 1 : 2; }
 
 function branchSpacingOk(parent: Rib, idx: number, kind: RibKind, pe: number) {
   const sHere = parent.s[idx];
@@ -392,7 +416,7 @@ function makeBranch(S: Structure, P: Params, kind: RibKind, parent: Rib, idx: nu
   const capGen = S.envCap0 * Math.pow(0.82, gen);
   const env: number[] = [];
   const hw: number[] = [];
-  const hwStart = parent.hw[idx] * (kind === 'leaf' ? 0.7 : 0.85);
+  const hwStart = parent.hw[idx] * (kind === 'leaf' ? 0.65 : 0.8);
   for (let i = 0; i < n; i++) {
     const u = i / (n - 1);
     if (kind === 'scroll') {
@@ -409,7 +433,7 @@ function makeBranch(S: Structure, P: Params, kind: RibKind, parent: Rib, idx: nu
   let exitS = -1;
   const pn = parent.pts.length;
   const pEnv = parent.env[idx];
-  const maxPeel = Math.max(r0 * 1.6, 60);
+  const maxPeel = Math.max(r0 * 1.6, 60, pEnv * 2.6);
   const rampLen = Math.max(r0 * 0.5, 16);
   let cut = n;
   let maxDp = 0;
@@ -434,12 +458,22 @@ function makeBranch(S: Structure, P: Params, kind: RibKind, parent: Rib, idx: nu
       }
       exitS = si;
     }
-    const ramp = Math.min(1, 0.15 + (si - exitS) / rampLen);
-    if (field.dist(q) < env[i] * ramp * 0.92) { cut = i; break; }
+    const ramp = Math.min(1, (si - exitS) / rampLen);
+    if (field.dist(q) < env[i] * ramp * 0.92 - 1) { cut = i; break; }
   }
   if (exitS < 0) return null;
-  if (cut < n) {
-    if (kind === 'scroll') return null;
+  if (cut < n && kind === 'scroll') {
+    // a scroll that has already made most of a turn may simply end early:
+    // its eye then sits where the room runs out
+    const nLead = lead ? lead.length : 0;
+    const rc = sp.r[cut];
+    const turned = cut > nLead ? Math.log(r0 / rc) / b : 0;
+    if (turned < Math.PI * 1.15 || rc < S.hw0) return null;
+    const keep = Math.max(nLead + 4, cut - 6);
+    sp = { pts: sp.pts.slice(0, keep), r: sp.r.slice(0, keep) };
+    env.length = keep; hw.length = keep;
+    endR = sp.r[keep - 1];
+  } else if (cut < n) {
     // leaves may be shortened, but must keep a decent length
     if (cut < n * 0.6) return null;
     sp = { pts: sp.pts.slice(0, cut), r: sp.r.slice(0, cut) };

@@ -1,7 +1,7 @@
 import { V, v, add, sub, mul, norm, perp, cross, dot, dist, len, resample, hermite, fromAngle, clamp } from './vec';
 
 export type RibKind = 'main' | 'scroll' | 'leaf';
-export type RibEnd = 'eye' | 'tip' | 'open' | 'root';
+export type RibEnd = 'eye' | 'tip' | 'open' | 'root' | 'seam';
 
 /**
  * A rib is any stem-like spine: the main stem, a branch scroll, or the rib
@@ -122,7 +122,9 @@ export function wavePath(center: V[], closed: boolean, amp: number, lambda0: num
   const pts = resample(center, DS, closed);
   const n = pts.length;
   const L = n * DS;
-  const waves = closed ? Math.max(2, Math.round(L / lambda0)) : L / lambda0;
+  // closed paths: whole number of waves; open paths: whole number of half-waves
+  // so the stem meets the path centre at both ends (mirror seams)
+  const waves = closed ? Math.max(2, Math.round(L / lambda0)) : Math.max(1, Math.round((2 * L) / lambda0)) / 2;
   const out: V[] = [];
   for (let i = 0; i < n; i++) {
     const a = pts[closed ? (i - 1 + n) % n : Math.max(0, i - 1)];
@@ -156,8 +158,8 @@ export function frameAt(r: Rib, s: number): { p: V; t: V; n: V; i: number } {
     const t = r.tan[n - 1];
     return { p: add(r.pts[n - 1], mul(t, s - r.s[n - 1])), t, n: r.nrm[n - 1], i: n - 1 };
   }
-  const i = Math.floor(f), a = f - i;
-  const j = r.closed ? (i + 1) % n : i + 1;
+  const i = Math.min(n - 1, Math.floor(f)), a = Math.min(1, f - i);
+  const j = r.closed ? (i + 1) % n : Math.min(n - 1, i + 1);
   const t = norm(add(mul(r.tan[i], 1 - a), mul(r.tan[j], a)));
   return { p: add(mul(r.pts[i], 1 - a), mul(r.pts[j], a)), t, n: perp(t), i };
 }

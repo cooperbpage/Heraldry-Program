@@ -12,10 +12,16 @@ export function generate(P: Params, opts: { paper?: string; ink?: string; debug?
   const S: Structure = buildStructure(P);
   let shapes: Shape[] = buildFoliage(S, P);
   let region = S.region;
-  if (P.mode === 'fill' && P.symmetry && S.region.axisX != null) {
-    const ax = S.region.axisX;
-    const mirrored = shapes.map((s) => ({ ...s, paths: s.paths.map((p) => p.map((q) => v(2 * ax - q.x, q.y))) }));
-    shapes = [...mirrored, ...shapes];
+  const mx = S.region.mirrorX, my = S.region.mirrorY;
+  if (P.symmetry && (mx != null || my != null)) {
+    const flip = (fx: boolean, fy: boolean) => shapes.map((s) => ({
+      ...s, paths: s.paths.map((p) => p.map((q) => v(fx ? 2 * mx! - q.x : q.x, fy ? 2 * my! - q.y : q.y))),
+    }));
+    const all: Shape[] = [];
+    if (mx != null && my != null) all.push(...flip(true, true), ...flip(false, true), ...flip(true, false));
+    else if (mx != null) all.push(...flip(true, false));
+    else all.push(...flip(false, true));
+    shapes = [...all, ...shapes];
     region = makeRegion({ ...P, symmetry: false });
   }
   let debug = '';

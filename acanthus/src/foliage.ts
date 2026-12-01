@@ -1,8 +1,8 @@
-import { V, v, add, sub, mul, norm, dist, fromAngle, hermite, mix, clamp, rot, perp, smoothPoly } from './vec';
+import { lerp as lerpV, V, v, add, sub, mul, norm, dist, fromAngle, hermite, mix, clamp, rot, perp, smoothPoly } from './vec';
 import { Rng } from './rng';
 import type { Params } from './params';
 import type { Structure } from './compose';
-import { Rib, DS, frameAt, sampleArr } from './rib';
+import { Rib, DS, frameAt, sampleArr, finalize } from './rib';
 import { RibHash } from './hash';
 
 /**
@@ -49,11 +49,17 @@ export function buildFoliage(S: Structure, P: Params): Shape[] {
   const order = S.ribs.slice().sort((a, b) => (b.gen - a.gen) || (b.id - a.id));
   for (const r of order) {
     // leaf ribs whose base sits on the parent: draw lobes, rib, tip
-    drawLobes(ctx, r);
     drawRib(ctx, r);
+    drawLobes(ctx, r);
     drawTerminal(ctx, r);
     if (P.sheaths) for (const ci of r.children) drawSheath(ctx, r, ci, 1);
-    if (r.start === 'root') drawSheath(ctx, r, 0, 1.9);
+    if (r.start === 'root' && ctx.S.region.center) {
+      drawRosette(ctx, r.pts[0], ctx.S.region.bandHalf * 0.5, 6, 0);
+    } else if (r.start === 'root') drawSheath(ctx, r, 0, ctx.S.region.axisX != null ? 3.2 : 2.2);
+    if (r.end === 'seam') {
+      const R = r.endR > 0 ? r.endR : ctx.S.region.bandHalf * 0.5;
+      drawRosette(ctx, r.pts[r.pts.length - 1], R, 6, Math.PI / 6);
+    }
   }
   return ctx.out;
 }
@@ -61,7 +67,7 @@ export function buildFoliage(S: Structure, P: Params): Shape[] {
 // ------------------------------------------------------------------ extents
 
 function lobeCap(ctx: Ctx, r: Rib) {
-  const base = ctx.S.envCap0 * mix(1.0, 1.6, ctx.P.lobeSize);
+  const base = ctx.S.envCap0 * mix(1.3, 2.1, ctx.P.lobeSize);
   return base * Math.pow(0.86, r.gen) * (r.kind === 'leaf' ? 0.85 : 1);
 }
 
@@ -88,14 +94,19 @@ function computeExtents(ctx: Ctx, r: Rib) {
       const kOther = f / (1 - f);
       const win = clamp(2.5 * (hw + cap), 24, Math.max(24, Math.PI * R * 0.85));
       let e = 0;
-      for (let t = 1.5; t <= cap; t += 1.5) {
+      let t = 1.5;
+      while (t <= cap) {
         if (concave && hw + t > R * 0.85) break;
         const q = add(r.pts[i], mul(nn, hw + t));
         const dO = ctx.hash.nearest(q, r.id, r.s[i], win, cap * 2 + 4);
         const dB = B.bdist(q);
         if (t > kOther * dO || t > 6 * dB) break;
         e = t;
+        // safe step: the medial limit cannot be reached before this
+        const slack = Math.min(kOther * dO - t, 6 * dB - t) / (1 + kOther);
+        t += Math.max(1.5, slack * 0.9);
       }
+      e = Math.min(e, cap);
       (side > 0 ? pos : neg)[i] = e;
     }
   }
@@ -153,188 +164,427 @@ function mapper(r: Rib, side: number, s0: number) {
 
 // ------------------------------------------------------------------ lobes
 
-interface FlatLobe { outline: V[]; veins: V[][]; eye: V[] | null; front: V; h: number; xmax: number }
+interface FlatLobe { outline: V[]; veins: V[][]; eye: V[] | null; front: V; h: number; xmax: number; fw: number }
 
 interface LobeSpec {
-  h: number;        // reach away from the stem
-  w: number;        // length of attachment along the stem
-  alpha: number;    // axis angle from the stem direction (rad)
+  h: number;        // reach away from the midrib
+  w: number;        // length of attachment along the midrib
+  alpha: number;    // axis angle from the midrib direction (rad)
   k: number;        // number of fingers
-  curl: number;     // 0..1.5 extra forward curl (leaf tips curl most)
+  curl: number;     // forward curl multiplier (tips curl most)
   fan: number;      // fan spread multiplier
+  pointed?: number; // override pointedness 0..1
 }
 
 /**
- * One acanthus lobe in flat coordinates (x along the stem, y away from it).
- * Anatomy: a "palm" springing from under the stem, from which 1-6 lanceolate
- * fingers fan out. The back fingers are short and point outward; the front
- * finger is the longest and curls forward with the growth. Sinuses between
- * fingers are cut deep, almost to the palm.
+ * One acanthus lobe in flat coordinates (x along the midrib, y away from it).
+ * Anatomy: a palm springing from under the midrib, divided into 1-6 curved,
+ * tapering finger-blades held in a narrow fan (40-60 deg). Every blade has a
+ * convex outer and concave inner edge and bends toward the leaf tip; the
+ * leading finger is the longest. Sinus bottoms are rounded; only the finger
+ * tips are sharp.
  */
 function lobeFlat(ctx: Ctx, L: LobeSpec): FlatLobe {
   const { P, rng } = ctx;
   const J = P.jitter;
   const { h, w, alpha, k } = L;
-  const spread = mix(55, 105, Math.min(1, (k - 1) / 4)) * L.fan * DEG * rng.jit(1, 0.12 * J);
-  const backA = spread * 0.58, frontA = spread * 0.42;
-  const curlAng = mix(5, 60, P.curl) * DEG * L.curl;
-  const pnt = mix(0.25, 0.97, P.pointed);
-  const depth = mix(0.55, 0.85, P.pointed);
+  const pointed = L.pointed ?? P.pointed;
+  const spread = mix(34, 62, Math.min(1, (k - 1) / 4)) * L.fan * DEG * rng.jit(1, 0.1 * J);
+  const backA = spread * 0.55;
+  const curlAng = mix(8, 55, P.curl) * DEG * L.curl;
+  const tau = mix(75, 22, pointed) * DEG; // tip angle
+  const depth = mix(0.5, 0.68, pointed);
 
   const phi: number[] = [], len: number[] = [];
   for (let j = 0; j < k; j++) {
     const u = k === 1 ? 1 : j / (k - 1);
     phi.push(k === 1 ? alpha : alpha + backA - u * spread);
-    len.push(mix(0.55, 1.0, Math.pow(u, 0.9)) * rng.jit(1, 0.1 * J));
+    let l = mix(0.78, 1.0, u);
+    if (j === k - 1 && k > 1) l *= 1.25; // leading finger
+    len.push(l * rng.jit(1, 0.07 * J));
   }
-  // palm centre Q, palm radius rp, finger reach rf: solve scale so max height = h
   const ax = fromAngle(alpha);
-  const qd = 0.5, rpU = 0.17, rfU = 0.5;
+  const qd = 0.4, rpU = 0.24, rfU = 0.4;
   let ymaxU = 0;
-  for (let j = 0; j < k; j++) ymaxU = Math.max(ymaxU, qd * Math.sin(alpha) + (rpU + rfU * len[j]) * Math.sin(Math.max(phi[j], 0.15)));
-  const ell = h / Math.max(0.25, ymaxU);
+  for (let j = 0; j < k; j++) ymaxU = Math.max(ymaxU, qd * Math.sin(alpha) + (rpU + rfU * len[j]) * Math.sin(Math.max(phi[j] - curlAng * 0.3, 0.12)));
+  const ell = h / Math.max(0.22, ymaxU);
   const M = v(0.4 * w, 0);
   const Q = add(M, mul(ax, qd * ell));
   const rp = rpU * ell, rf = rfU * ell;
   const T: V[] = [], dirs: number[] = [];
   for (let j = 0; j < k; j++) {
     const u = k === 1 ? 1 : j / (k - 1);
-    // fingers bend forward; the curl grows toward the leading finger
-    const bend = curlAng * (0.35 + 0.65 * u);
+    const bend = curlAng * (0.5 + 0.5 * u);
     const base = add(Q, fromAngle(phi[j], rp));
-    const tip = add(base, fromAngle(phi[j] - bend * 0.5, rf * len[j]));
-    T.push(tip);
+    T.push(add(base, fromAngle(phi[j] - bend * 0.45, rf * len[j])));
     dirs.push(phi[j] - bend);
   }
-  const arrive = (j: number) => fromAngle(dirs[j] - (1 - pnt) * 90 * DEG);
-  const leave = (j: number) => fromAngle(dirs[j] + Math.PI + (1 - pnt) * 90 * DEG);
+  const arrive = (j: number) => fromAngle(dirs[j] - tau / 2);
+  const leave = (j: number) => fromAngle(dirs[j] + Math.PI + tau / 2);
 
   const Rb = v(0, 0), Rf = v(w, 0);
   const pts: V[] = [];
   const push = (seg: V[]) => { if (pts.length) seg = seg.slice(1); pts.push(...seg); };
-  // back edge: a full convex curve rising from under the stem
-  const backDir = norm(rot(norm(sub(T[0], Rb)), 30 * DEG));
-  push(hermite(Rb, backDir, T[0], arrive(0), 0.5, 0.4, 16));
+  const backDir = norm(rot(norm(sub(T[0], Rb)), 28 * DEG));
+  push(hermite(Rb, backDir, T[0], arrive(0), 0.5, 0.45, 16));
   for (let j = 0; j < k - 1; j++) {
-    const pm = (phi[j] + phi[j + 1]) / 2 - curlAng * 0.2;
+    const pm = (phi[j] + phi[j + 1]) / 2 - curlAng * 0.25;
     const rs = rp + rf * Math.min(len[j], len[j + 1]) * (1 - depth);
     const Sj = add(Q, fromAngle(pm, rs));
-    // sinus: narrow, slightly rounded at the bottom
-    const into = fromAngle(pm + Math.PI);
-    const sd = fromAngle(pm - 90 * DEG);
-    const a = norm(add(mul(into, 0.75), mul(sd, 0.25 + (1 - pnt) * 0.5)));
-    const b2 = norm(add(mul(into, -0.75), mul(sd, 0.25 + (1 - pnt) * 0.5)));
-    push(hermite(T[j], leave(j), Sj, a, 0.38, 0.25, 9));
-    push(hermite(Sj, b2, T[j + 1], arrive(j + 1), 0.25, 0.45, 9));
+    const into = fromAngle(pm + Math.PI), sd = fromAngle(pm - 90 * DEG);
+    // rounded sinus bottom
+    const a = norm(add(mul(into, 0.5), mul(sd, 0.85)));
+    const b2 = norm(add(mul(into, -0.5), mul(sd, 0.85)));
+    push(hermite(T[j], leave(j), Sj, a, 0.42, 0.3, 10));
+    push(hermite(Sj, b2, T[j + 1], arrive(j + 1), 0.3, 0.5, 10));
   }
-  // front edge: sweeps back down under the stem, concave
-  const fd = fromAngle(-95 * DEG);
-  push(hermite(T[k - 1], leave(k - 1), Rf, fd, 0.45, 0.5, 18));
+  push(hermite(T[k - 1], leave(k - 1), Rf, fromAngle(-100 * DEG), 0.5, 0.5, 18));
 
   const veins: V[][] = [];
-  const vein = P.veins;
-  if (vein > 0.05 && h > ctx.minLobe * 3.5) {
-    // the pipe: a raised channel from the root into the leading finger
+  if (P.veins > 0.05 && h > ctx.minLobe * 3.5) {
+    // the pipe: one raised line from the palm into the leading finger
     const tipF = T[k - 1];
-    const a0 = v(M.x + 0.08 * w, 0.04 * h);
-    const fingerBase = add(Q, fromAngle(phi[k - 1], rp));
-    const end = add(fingerBase, mul(sub(tipF, fingerBase), 0.72));
+    const a0 = v(M.x + 0.05 * w, 0.06 * h);
+    const fb = add(Q, fromAngle(phi[k - 1], rp));
+    const end = add(fb, mul(sub(tipF, fb), 0.7));
     veins.push(hermite(a0, norm(sub(Q, a0)), end, fromAngle(dirs[k - 1]), 0.45, 0.4, 16));
-    if (vein > 0.5 && k > 1) {
-      const off = mul(perp(norm(sub(end, a0))), 0.055 * h);
-      veins.push(hermite(add(a0, mul(off, 0.6)), norm(sub(Q, a0)), add(add(fingerBase, mul(sub(tipF, fingerBase), 0.35)), off),
-        fromAngle(dirs[k - 1]), 0.45, 0.4, 12));
-    }
-    if (vein > 0.3) {
+    if (P.veins > 0.55) {
       for (let j = 0; j < k - 1; j++) {
-        const fb = add(Q, fromAngle(phi[j], rp * 0.55));
-        const e = add(add(Q, fromAngle(phi[j], rp)), mul(sub(T[j], add(Q, fromAngle(phi[j], rp))), 0.6));
-        veins.push(hermite(fb, fromAngle(phi[j]), e, fromAngle(dirs[j]), 0.4, 0.4, 8));
+        const b0 = add(Q, fromAngle(phi[j], rp * 0.6));
+        const e = add(add(Q, fromAngle(phi[j], rp)), mul(sub(T[j], add(Q, fromAngle(phi[j], rp))), 0.55));
+        veins.push(hermite(b0, fromAngle(phi[j]), e, fromAngle(dirs[j]), 0.4, 0.4, 8));
       }
     }
   }
   let xmax = 0;
   for (const p of pts) xmax = Math.max(xmax, p.x);
-  return { outline: pts, veins, eye: null, front: Rf, h, xmax };
+  return { outline: pts, veins, eye: null, front: Rf, h, xmax, fw: Math.max(1, rp * spread / Math.max(1, k)) };
+}
+
+// ------------------------------------------------------------------ leaves
+
+/** Build a leaf midrib (spine) springing from rib r at arc s0 on `side`. */
+function leafSpine(ctx: Ctx, r: Rib, s0: number, side: number, L: number, theta0: number, tipCurl: number): Rib | null {
+  const base = frameAt(r, s0);
+  let p = add(base.p, mul(base.n, side * sampleArr(r, r.hw, s0) * 0.3));
+  const pts: V[] = [p];
+  const n = Math.max(6, Math.round(L / DS));
+  for (let i = 1; i < n; i++) {
+    const u = i / (n - 1);
+    const f = frameAt(r, s0 + u * L * 0.9);
+    let rel = theta0 * Math.pow(1 - u, 1.25) + 5 * DEG * u;
+    const tu = clamp((u - 0.7) / 0.3, 0, 1);
+    rel -= tipCurl * tu * tu; // the tip turns over, back toward the stem
+    const d = rot(f.t, side * rel);
+    p = add(p, mul(d, DS));
+    if (!ctx.S.field.inRegion(p) && u > 0.4) break;
+    pts.push(p);
+  }
+  if (pts.length < 6) return null;
+  const m = pts.length;
+  const hw0 = Math.max(ctx.P.line * 0.8, sampleArr(r, r.hw, s0) * 0.32);
+  return finalize({
+    id: -1, gen: r.gen + 1, kind: 'leaf', pts, hw: pts.map((_, i) => Math.max(ctx.P.line * 0.45, hw0 * (1 - 0.8 * i / (m - 1)))),
+    env: pts.map(() => 0), closed: false, parent: r.id, parentIdx: 0, pole: null, b: 0, endR: 0,
+    end: 'tip', start: 'open', children: [], sense: side,
+  });
 }
 
 /**
- * Lay acanthus leaves along one side of a stem. A leaf is a run of 3-5 lobes,
- * graduated small -> large, ending in a longer, more strongly curled tip lobe
- * (the turn-over). Base-ward lobes overlap those nearer the tip; a teardrop
- * eye sits in each overlap.
+ * One acanthus leaf as a single closed silhouette, built the way the leaf is
+ * drawn by hand: along the midrib, the "eyes" (sinus bottoms) are set out
+ * first; between consecutive eyes each lobe rises as an arc whose edge is cut
+ * into 2-6 curved fingers, the leading finger longest and overhanging the next
+ * sinus; the tip is a three-finger lobe that turns over. Coordinates: x along
+ * the midrib 0..L, y across (+ = outer side). Returns outline + inner lines.
+ */
+interface LeafFlat { outline: V[]; lines: V[][]; eyes: V[][]; comma: V[]; commaLines: V[][] }
+
+function leafFlat(ctx: Ctx, L: number, Wp: (x: number) => number, Wn: (x: number) => number, nL: number, wrap: number): LeafFlat {
+  const { P, rng } = ctx;
+  const J = P.jitter;
+  const tau = mix(100, 32, P.pointed) * DEG;
+  const curl = mix(4, 40, P.curl) * DEG;
+  const depth = mix(0.75, 1.0, P.pointed);
+  const lines: V[][] = [], eyes: V[][] = [];
+  const xTip0 = L * 0.8;
+
+  // eye positions: lobes shorten toward the tip
+  const wts: number[] = [];
+  for (let i = 0; i < nL; i++) wts.push(Math.pow(0.86, i) * rng.jit(1, 0.08 * J));
+  const tot = wts.reduce((a, b) => a + b, 0);
+  const x0 = L * 0.03;
+  const xe: number[] = [x0];
+  for (let i = 0; i < nL; i++) xe.push(xe[i] + ((xTip0 - x0) * wts[i]) / tot);
+
+  const side = (W: (x: number) => number, sign: number): V[] => {
+    const pts: V[] = [];
+    const push = (seg: V[]) => { if (pts.length) seg = seg.slice(1); pts.push(...seg); };
+    const ye = (x: number) => (x >= L - 1e-6 ? 0 : Math.max(wrap, W(x) * 0.34));
+    for (let i = 0; i <= nL; i++) {
+      const isTip = i === nL;
+      const a = xe[i], b = isTip ? L : xe[i + 1], span = b - a;
+      const Wl = Math.max(W(a + span * (isTip ? 0.2 : 0.6)), 1);
+      if (Wl < ctx.minLobe) {
+        // too small for fingers: plain scallop
+        push(hermite(v(a, i === 0 ? wrap : ye(a)), fromAngle(60 * DEG), v(b, ye(b)), fromAngle(-60 * DEG), 0.5, 0.5, 10));
+        continue;
+      }
+      let k = Math.round(P.fingers + (i === 0 ? -1 : 0) + rng.range(-0.4, 0.4) * J);
+      if (Wl < ctx.minLobe * 4) k = Math.min(k, 3);
+      if (Wl < ctx.minLobe * 2.5) k = Math.min(k, 2);
+      k = clamp(k, 1, 6);
+      // fingers radiate from a point just above the eye, fanning from an
+      // upright back finger to a forward leading finger that overhangs the
+      // next sinus
+      const ya = i === 0 ? wrap : ye(a), yb = ye(b);
+      const Hl = Math.max(W(a + span * (isTip ? 0.25 : 0.6)) - ya, ctx.minLobe);
+      // finger tips lie along the lobe's outer edge, rising toward the
+      // leading finger; sinuses are cut deep toward the lobe's centre
+      const O = v(a + span * 0.5, ya + Hl * 0.25);
+      const T: V[] = [], dirs: number[] = [], flen: number[] = [], th: number[] = [];
+      for (let j = 0; j < k; j++) {
+        const u = k === 1 ? 1 : j / (k - 1);
+        const xt = a + span * mix(0.18, 1.08, u);
+        const yt = ya + Hl * mix(0.78, 1.0, Math.sin(u * Math.PI * 0.5)) * rng.jit(1, 0.05 * J);
+        const tp = v(xt, yt);
+        const t = Math.atan2(tp.y - O.y, tp.x - O.x);
+        th.push(t);
+        T.push(tp);
+        dirs.push(t - curl * (0.3 + 0.7 * u) - 8 * DEG);
+        flen.push(dist(tp, O));
+      }
+      push(hermite(v(a, ya), fromAngle(70 * DEG), T[0], fromAngle(dirs[0] - tau / 2), 0.5, 0.45, 14));
+      for (let j = 0; j < k - 1; j++) {
+        const tm = (th[j] + th[j + 1]) / 2;
+        const mid = lerpV(T[j], T[j + 1], 0.5);
+        const Sj = lerpV(mid, O, mix(0.45, 0.62, P.pointed) * depth);
+        const tg = fromAngle(tm - Math.PI / 2);
+        push(hermite(T[j], fromAngle(dirs[j] + Math.PI + tau / 2), Sj, tg, 0.45, 0.3, 10));
+        push(hermite(Sj, tg, T[j + 1], fromAngle(dirs[j + 1] - tau / 2), 0.3, 0.5, 10));
+      }
+      // the leading finger's underside sweeps back down into the next eye
+      push(hermite(T[k - 1], fromAngle(dirs[k - 1] + Math.PI + tau / 2), v(b, yb), fromAngle(-95 * DEG), 0.62, 0.55, 18));
+      // pipe: a raised line from the lobe's root into its leading finger;
+      // short veins run from the lobe centre into the other fingers
+      if (P.veins > 0.05 && Wl > ctx.minLobe * 3) {
+        const p0 = v(a + span * 0.12, ya + Hl * 0.05);
+        const p1 = lerpV(O, T[k - 1], 0.72);
+        lines.push(hermite(p0, norm(sub(O, p0)), p1, norm(sub(T[k - 1], O)), 0.45, 0.4, 14).map((q) => v(q.x, q.y * sign)));
+        if (P.veins > 0.55) {
+          for (let j = 0; j < k - 1; j++) {
+            const q0 = lerpV(O, T[j], 0.3), q1 = lerpV(O, T[j], 0.66);
+            lines.push([q0, q1].map((q) => v(q.x, q.y * sign)));
+          }
+        }
+      }
+      // eye in the sinus ahead of this lobe (not after the last)
+      if (i < nL && P.eyes > 0.02 && Wl > ctx.minLobe * 3) {
+        const re = Math.max(0.8, span * mix(0.025, 0.06, P.eyes));
+        const c = v(b - re * 0.2, ye(b) + re * 0.9);
+        const tipA = -112 * DEG;
+        const tip = add(c, fromAngle(tipA, re * 3));
+        const e: V[] = [];
+        e.push(...hermite(tip, fromAngle(tipA + Math.PI), add(c, fromAngle(tipA + Math.PI / 2, re)), fromAngle(tipA + Math.PI), 0.4, 0.3, 8));
+        for (let q = 1; q < 12; q++) e.push(add(c, fromAngle(tipA + Math.PI / 2 + (q / 12) * Math.PI, re)));
+        e.push(...hermite(add(c, fromAngle(tipA - Math.PI / 2, re)), fromAngle(tipA), tip, fromAngle(tipA + Math.PI), 0.3, 0.4, 8));
+        eyes.push(e.map((q) => v(q.x, q.y * sign)));
+      }
+    }
+    return pts.map((q) => v(q.x, q.y * sign));
+  };
+
+  const top = side(Wp, 1);
+  const bot = side(Wn, -1);
+  // tip: the blade narrows to a point; over it the turn-over curls back as
+  // a smooth comma toward the outer side, its underside marked by lines
+  const xa = xe[nL];
+  const pl = top[top.length - 1], pb = bot[bot.length - 1];
+  const tipPts: V[] = [pl, pb];
+  // turn-over: the tip curls back over the outer side like a breaking wave
+  const c = Math.max((L - xa) * 0.85, ctx.minLobe * 1.5);
+  const A = v(L - 0.15 * c, 0.02 * c), B = v(L + 0.12 * c, 0.42 * c), C = v(L - 0.32 * c, 0.9 * c);
+  const K = v(L - 0.82 * c, 0.52 * c), D = v(L - 0.32 * c, 0.42 * c);
+  const comma = [
+    ...hermite(A, norm(v(1, 0.6)), B, v(0, 1), 0.45, 0.45, 10),
+    ...hermite(B, v(0, 1), C, norm(v(-1, 0.15)), 0.5, 0.45, 12).slice(1),
+    ...hermite(C, norm(v(-1, 0.15)), K, norm(v(-0.55, -0.83)), 0.45, 0.35, 10).slice(1),
+    ...hermite(K, norm(v(0.95, 0.15)), D, norm(v(0.95, -0.1)), 0.35, 0.4, 8).slice(1),
+    ...hermite(D, norm(v(0.55, -0.83)), A, norm(v(0.6, -0.8)), 0.35, 0.4, 8).slice(1),
+  ];
+  const commaLines: V[][] = [];
+  for (const f of [0.35, 0.65]) {
+    const p0 = lerpV(D, B, f * 0.5), p1 = lerpV(C, B, 0.25 + f * 0.25);
+    commaLines.push(hermite(p0, norm(v(0.7, 0.7)), p1, norm(v(-0.3, 1)), 0.4, 0.4, 8));
+  }
+  // midrib: two lines converging toward the tip
+  const outline = [...top, ...tipPts.slice(1), ...bot.slice(0, -1).reverse()];
+  return { outline, lines, eyes, comma, commaLines };
+}
+
+/** Map leaf-flat coords onto a curved spine (y may be either sign). */
+function spineMapper(sp: Rib) {
+  return (pt: V): V => {
+    const f = frameAt(sp, pt.x);
+    const kap = sampleArr(sp, sp.kap, pt.x);
+    let y = pt.y;
+    if (kap * y > 0) {
+      const R = (1 / Math.abs(kap)) * 0.9;
+      y = Math.sign(y) * R * Math.tanh(Math.abs(y) / R);
+    }
+    return add(f.p, mul(f.n, y));
+  };
+}
+
+/**
+ * One acanthus leaf on stem r at arc s0: midrib leaving at 20-35 deg and
+ * curving with the stem; outline built by leafFlat; base wraps the stem.
+ */
+function drawLeaf(ctx: Ctx, r: Rib, s0: number, side: number, H: number, opts: { theta0?: number; inner?: number } = {}) {
+  const { P, rng } = ctx;
+  const J = P.jitter;
+  const L = H * mix(1.6, 2.4, P.sweep) * rng.jit(1, 0.1 * J);
+  const theta0 = (opts.theta0 ?? mix(40, 25, P.sweep)) * DEG * rng.jit(1, 0.12 * J);
+  const tipCurl = mix(4, 30, P.curl) * DEG;
+  const spine = leafSpine(ctx, r, s0, side, L, theta0, tipCurl);
+  if (!spine) return;
+  const Ls = spine.length;
+  const Hw = H * 0.6;
+  // room between the spine and the parent stem (inner side)
+  const roomCache = new Map<number, number>();
+  const innerRoom = (x: number) => {
+    const key = Math.round(x / 4);
+    if (roomCache.has(key)) return roomCache.get(key)!;
+    const q = frameAt(spine, x).p;
+    let d = Infinity;
+    for (let k = -30; k <= 30; k += 3) {
+      const ss = s0 + x * 0.9 + k * DS;
+      d = Math.min(d, dist(q, frameAt(r, ss).p) - sampleArr(r, r.hw, ss));
+    }
+    const val = Math.max(0, d - 1);
+    roomCache.set(key, val);
+    return val;
+  };
+  const env = (u: number) => Math.pow(Math.sin(Math.PI * clamp(0.06 + u * 0.98, 0, 1)), 0.6);
+  const outerW = (x: number) => Hw * env(x / Ls);
+  const innerW = (x: number) => Math.min(Hw * 0.55 * (opts.inner ?? 1) * env(x / Ls), Math.max(innerRoom(x) * 0.95, Hw * 0.18 * env(x / Ls)) + 1);
+  const nL = clamp(Math.round(mix(2.6, 4.2, P.lobeDensity) + rng.range(-0.3, 0.3) + (H > lobeCap(ctx, r) * 0.8 ? 0.6 : 0)), 2, 5);
+  const wrap = Math.max(ctx.P.line, sampleArr(r, r.hw, s0) * 0.6);
+  const lf = leafFlat(ctx, Ls, side > 0 ? outerW : innerW, side > 0 ? innerW : outerW, nL, wrap);
+  // leafFlat's +y is the spine's left normal; outer side is `side`
+  const m = spineMapper(spine);
+  ctx.out.push({ paths: [lf.outline.map(m)], closed: true, fill: 'paper', w: 1 });
+  for (const ln of lf.lines) ctx.out.push({ paths: [ln.map(m)], closed: false, fill: 'none', w: 0.42 });
+  for (const e of lf.eyes) ctx.out.push({ paths: [e.map(m)], closed: true, fill: 'ink', w: 0.4 });
+  ctx.out.push({ paths: [lf.comma.map(m)], closed: true, fill: 'paper', w: 1 });
+  for (const ln of lf.commaLines) ctx.out.push({ paths: [ln.map(m)], closed: false, fill: 'none', w: 0.42 });
+  // midrib
+  const mid: V[] = [], mid2: V[] = [];
+  const hwm = Math.max(P.line * 0.6, wrap * 0.45);
+  for (let x = 0; x < Ls * 0.82; x += DS) {
+    const t = 1 - x / (Ls * 0.9);
+    mid.push(m(v(x, hwm * t))); mid2.push(m(v(x, -hwm * t)));
+  }
+  if (mid.length > 2) {
+    ctx.out.push({ paths: [mid], closed: false, fill: 'none', w: 0.5 });
+    ctx.out.push({ paths: [mid2], closed: false, fill: 'none', w: 0.5 });
+  }
+}
+
+function drawMidrib(ctx: Ctx, r: Rib) {
+  const n = r.pts.length;
+  const Lp: V[] = [], Rp: V[] = [];
+  const cut = Math.max(2, Math.round(n * 0.86));
+  for (let i = 0; i < cut; i++) {
+    Lp.push(add(r.pts[i], mul(r.nrm[i], r.hw[i])));
+    Rp.push(add(r.pts[i], mul(r.nrm[i], -r.hw[i])));
+  }
+  ctx.out.push({ paths: [[...Lp, r.pts[cut], ...Rp.reverse()]], closed: true, fill: 'paper', w: 0.8 });
+}
+
+/** The turn-over at the end of a spine: a curled tip lobe with underside lines. */
+function drawTurnoverAt(ctx: Ctx, spine: Rib, h: number, side: number) {
+  const { P } = ctx;
+  const w = h * 0.5;
+  const s0 = spine.length * 0.8;
+  const m = mapper(spine, side, s0);
+  const k = clamp(Math.round(P.fingers) - 1, 2, 4);
+  const flat = lobeFlat(ctx, { h, w, alpha: 38 * DEG, k, curl: 1.5, fan: 0.9 });
+  ctx.out.push({ paths: [flat.outline.map(m)], closed: true, fill: 'paper', w: 1 });
+  // underside: parallel contour lines across the fold
+  for (const f of [0.3, 0.5, 0.7]) {
+    const a = v(w * 0.1 + h * 0.12 * f, h * 0.1), b = v(w * 0.5 + h * 0.5 * f, h * (0.35 + 0.35 * f));
+    ctx.out.push({ paths: [hermite(a, v(0.55, 0.83), b, v(0.85, 0.5), 0.4, 0.4, 8).map(m)], closed: false, fill: 'none', w: 0.42 });
+  }
+}
+
+/**
+ * Leaves along a stem, one per node, on the side with more room (convex side
+ * favoured); bare stem between them; a leaf at least every ~90 deg of arc.
+ * Near the eye of a volute leaves go inside the curl, filling it.
  */
 function drawLobes(ctx: Ctx, r: Rib) {
   const { P, rng } = ctx;
   const cap = lobeCap(ctx, r);
   const J = P.jitter;
-  for (const side of [1, -1]) {
-    const lobes: { s: number; flat: FlatLobe; eye: boolean }[] = [];
-    let s = r.start === 'open' && !r.closed ? Math.max(r.hw[0] * 2, 4) : 0;
-    if (r.start === 'root') s = Math.min(r.length * 0.08, ctx.S.envCap0 * 1.2);
-    let sEnd = r.length;
-    if (r.end === 'tip') sEnd = r.length - Math.max(4, r.env[r.pts.length - 1] * 1.0);
-    if (r.end === 'eye') sEnd = r.length - Math.max(8, r.endR * (P.terminal === 'rosette' ? 1.1 : 1.5));
-    if (r.closed) sEnd = r.length + s;
-    // stagger the two sides by half a leaf
-    if (side < 0) s += rng.range(0.2, 0.6) * Math.min(cap, extAt(ctx, r, side, s) + 1) * 2;
-    let guard = 0;
-    const nLobes = clamp(Math.round(mix(2.5, 5.4, P.lobeDensity) + rng.range(-0.5, 0.5)), 2, 6);
-    while (s < sEnd && guard++ < 200) {
-      // size of this leaf from the room available along its length
-      let H = Math.min(cap, extAt(ctx, r, side, s + 4));
-      let acc = 0;
-      for (let q = 0; q < 5; q++) acc += extAt(ctx, r, side, s + (q + 0.5) * Math.max(H, 6) * 0.8);
-      H = Math.min(cap, Math.max(H, acc / 5));
-      H *= rng.jit(1, 0.12 * J);
-      if (H < ctx.minLobe) { s += 4; continue; }
-      const m = H < ctx.minLobe * 3 ? 2 : nLobes;
-      let sj = s;
-      let placed = 0;
-      for (let j = 0; j < m; j++) {
-        const u = m === 1 ? 1 : j / (m - 1);
-        const isTip = j === m - 1;
-        // graduated: base lobes smaller, swelling, the tip lobe long and curled
-        const prof = isTip ? 0.95 : mix(0.55, 1.0, Math.sin(Math.PI * 0.5 * (j + 1) / m));
-        let h = H * prof;
-        h = Math.min(h, extAt(ctx, r, side, sj + h * 0.6) * 0.98, extAt(ctx, r, side, sj + h * 1.3) * 1.1);
-        if (h < ctx.minLobe) break;
-        const w = h * mix(0.6, 0.38, P.lobeDensity) * (isTip ? 0.9 : 1) * rng.jit(1, 0.08 * J);
-        if (sj + w * 0.5 > sEnd) break;
-        const concave = sampleArr(r, r.kap, sj) * side > 0;
-        let alpha = mix(mix(75, 50, u), mix(38, 14, u), P.sweep) * rng.jit(1, 0.08 * J);
-        if (isTip) alpha *= 0.8;
-        if (concave) alpha *= 0.85;
-        let k = Math.round(P.fingers + (isTip ? 1 : 0) + rng.range(-0.6, 0.4) * J);
-        if (h < ctx.minLobe * 4) k = Math.min(k, 3);
-        if (h < ctx.minLobe * 2.5) k = Math.min(k, 2);
-        k = clamp(k, 1, 7);
-        const flat = lobeFlat(ctx, { h, w, alpha: alpha * DEG, k, curl: isTip ? 1.5 : 0.7 + 0.3 * u, fan: isTip ? 0.85 : 1 });
-        lobes.push({ s: sj, flat, eye: !isTip });
-        placed++;
-        sj += Math.max(w, flat.xmax * mix(0.7, 0.42, P.lobeDensity)) * (isTip ? 1.0 : 0.85);
-      }
-      s = placed ? sj + H * 0.15 : s + 4;
-    }
-    for (let i = lobes.length - 1; i >= 0; i--) {
-      const { s: s0, flat, eye } = lobes[i];
-      const m = mapper(r, side, s0);
-      ctx.out.push({ paths: [flat.outline.map(m)], closed: true, fill: 'paper', w: 1 });
-      for (const vn of flat.veins) ctx.out.push({ paths: [vn.map(m)], closed: false, fill: 'none', w: 0.55 });
-      if (eye && P.eyes > 0.02 && i + 1 < lobes.length && flat.h > ctx.minLobe * 3.5) {
-        ctx.out.push({ paths: [lobeEye(flat, P.eyes).map(m)], closed: true, fill: 'ink', w: 0.5 });
-      }
-    }
+  let s = r.start === 'open' && !r.closed ? Math.max(r.hw[0] * 4, 8) : 0;
+  if (r.start === 'root') s = Math.min(r.length * 0.12, ctx.S.envCap0 * 1.6);
+  let sEnd = r.length;
+  if (r.end === 'tip') sEnd = r.length * 0.7;
+  if (r.end === 'eye') sEnd = r.length - Math.max(8, r.endR * 1.2);
+  if (r.closed) sEnd = r.length + s;
+  const bare = mix(0.3, 0.0, P.lobeDensity);
+  const outBias = mix(1, 2.6, P.asymmetry);
+  // leaf size graduates along the stem: full at 25-40% of its length,
+  // falling to ~0.45 toward a volute's eye
+  const grad = (s: number) => {
+    const u = clamp(s / Math.max(1, r.length), 0, 1);
+    if (r.closed) return 1;
+    if (u < 0.3) return mix(0.75, 1, u / 0.3);
+    return r.end === 'eye' ? mix(1, 0.45, (u - 0.3) / 0.7) : mix(1, 0.7, (u - 0.3) / 0.7);
+  };
+  let lastSide = 0;
+  let guard = 0;
+  const leaves: { s: number; side: number; H: number }[] = [];
+  while (s < sEnd && guard++ < 200) {
+    const k0 = sampleArr(r, r.kap, s + 10);
+    const nearEye = r.end === 'eye' && s > r.length * 0.55;
+    const room = (side: number) => Math.min(cap, (extAt(ctx, r, side, s + 6) + extAt(ctx, r, side, s + 25) + extAt(ctx, r, side, s + 50)) / 3);
+    const score = (side: number) => {
+      const convex = k0 * side < 0;
+      return room(side) * (convex ? (nearEye ? 0.5 : outBias) : (nearEye ? 2.5 : 1)) * (side === lastSide ? 0.45 : 1);
+    };
+    const side = score(1) >= score(-1) ? 1 : -1;
+    let acc = 0;
+    for (let q = 0; q < 4; q++) acc += extAt(ctx, r, side, s + q * 15);
+    const H = Math.min(cap, (acc / 4) * 1.15) * grad(s) * rng.jit(1, 0.1 * J);
+    if (H < ctx.minLobe * 3) { s += 6; continue; }
+    leaves.push({ s, side, H });
+    lastSide = side;
+    const Lleaf = H * mix(1.6, 2.4, P.sweep);
+    const kap = Math.abs(sampleArr(r, r.kap, s + Lleaf * 0.5));
+    let step = Lleaf * 0.62 * (1 + bare) * rng.jit(1, 0.15 * J);
+    if (kap > 1e-4) step = Math.min(step, 1.4 / kap);
+    s += Math.max(step, 10);
+  }
+  // draw tip-ward leaves first so base-ward leaves overlap them
+  for (let i = leaves.length - 1; i >= 0; i--) drawLeaf(ctx, r, leaves[i].s, leaves[i].side, leaves[i].H);
+  // a leaf branch ends in a terminal leaf continuing its line
+  if (r.end === 'tip') {
+    const H = Math.max(ctx.minLobe * 2.5, Math.min(cap, r.length * 0.28));
+    const kEnd = sampleArr(r, r.kap, r.length * 0.85);
+    const side = kEnd > 0 ? -1 : 1;
+    drawLeaf(ctx, r, r.length * 0.72, side, H, { theta0: 8, inner: 1.2 });
   }
 }
 
-/** Teardrop eye just ahead of a lobe's front root, pointing out along the sinus. */
+/** Teardrop eye in the overlap of two lobes, ~40% out, point toward the midrib. */
 function lobeEye(fl: FlatLobe, size: number): V[] {
   const h = fl.h, Rf = fl.front;
-  const re = Math.max(0.7, h * mix(0.025, 0.075, size));
-  const c = v(Rf.x + re * 0.2, 0.1 * h + re);
-  const tipA = 70 * DEG;
-  const tip = add(c, fromAngle(tipA, re * 3.6));
+  const re = Math.max(0.9, fl.fw * mix(0.35, 0.65, size));
+  const c = v(Rf.x + re * 0.8, 0.4 * h);
+  const tipA = -105 * DEG;
+  const tip = add(c, fromAngle(tipA, re * 3.0));
   const e: V[] = [];
   e.push(...hermite(tip, fromAngle(tipA + Math.PI), add(c, fromAngle(tipA + Math.PI / 2, re)), fromAngle(tipA + Math.PI), 0.4, 0.3, 8));
   for (let a = 1; a < 12; a++) e.push(add(c, fromAngle(tipA + Math.PI / 2 + (a / 12) * Math.PI, re)));
@@ -369,12 +619,12 @@ function drawRib(ctx: Ctx, r: Rib) {
   }
   // flutes and beads (the stem as a fluted, beaded rib)
   const minHw = 2.6;
-  if (P.flutes) {
+  if (P.flutes && r.gen === 0) {
     for (const side of [1, -1]) {
       const seg: V[] = [];
       for (let i = 0; i < n; i++) {
         if (r.hw[i] < minHw || (!r.closed && (i < 4 || i > n - 4))) {
-          if (seg.length > 6) ctx.out.push({ paths: [seg.slice()], closed: false, fill: 'none', w: 0.5 });
+          if (seg.length > 6) ctx.out.push({ paths: [seg.slice()], closed: false, fill: 'none', w: 0.42 });
           seg.length = 0;
           continue;
         }
@@ -383,7 +633,7 @@ function drawRib(ctx: Ctx, r: Rib) {
       if (seg.length > 6) ctx.out.push({ paths: [seg], closed: r.closed && seg.length === n, fill: 'none', w: 0.5 });
     }
   }
-  if (P.beads && r.gen <= 1 && r.kind !== 'leaf') {
+  if (P.beads && r.gen === 0 && r.kind !== 'leaf') {
     let s = r.hw[0] * 3;
     const sEnd = r.closed ? r.length : r.length * 0.9;
     while (s < sEnd) {
@@ -409,12 +659,7 @@ function drawTerminal(ctx: Ctx, r: Rib) {
   const n = r.pts.length;
   if (r.closed || n < 3) return;
   const end = r.pts[n - 1], t = r.tan[n - 1];
-  if (r.end === 'tip') {
-    // turned-over leaf tip: a small three-finger fan curling with the scroll
-    const size = Math.max(ctx.minLobe * 1.5, Math.min(r.env[n - 1] * 1.6, lobeCap(ctx, r) * 0.7));
-    drawTipFan(ctx, end, t, r.nrm[n - 1], size, r.sense, r.hw[n - 1]);
-    return;
-  }
+  if (r.end === 'tip') return;
   if (r.end !== 'eye' || !r.pole) return;
   const hwE = r.hw[n - 1];
   if (P.terminal === 'rosette') {
@@ -437,33 +682,52 @@ function circle(c: V, r: number, n = 24): V[] {
   return out;
 }
 
+/** Acanthus rosette: radiating acanthus petals around a button. */
 function drawRosette(ctx: Ctx, c: V, R: number, np: number, a0: number) {
   const { P } = ctx;
-  // outer petals
   for (let layer = 0; layer < 2; layer++) {
-    const Rl = layer === 0 ? R : R * 0.62;
+    const Rl = layer === 0 ? R : R * 0.6;
     const off = layer === 0 ? a0 : a0 + Math.PI / np;
+    const k = 3;
     for (let i = 0; i < np; i++) {
       const a = off + (i / np) * Math.PI * 2;
-      const halfW = (Math.PI / np) * 0.95;
-      const base1 = add(c, fromAngle(a - halfW * 0.5, Rl * 0.2));
-      const base2 = add(c, fromAngle(a + halfW * 0.5, Rl * 0.2));
-      const tip = add(c, fromAngle(a + mix(0, 0.25, P.curl), Rl));
-      const td = fromAngle(a + mix(0, 0.25, P.curl));
-      const pnt = mix(0.2, 0.8, P.pointed);
-      const petal = [
-        ...hermite(base1, fromAngle(a - halfW * 1.3), tip, fromAngle(a + (1 - pnt) * 1.2), 0.6, 0.35, 10),
-        ...hermite(tip, fromAngle(a + Math.PI - (1 - pnt) * 1.2), base2, fromAngle(a + Math.PI + halfW * 1.3), 0.35, 0.6, 10).slice(1),
-      ];
-      void td;
-      ctx.out.push({ paths: [petal], closed: true, fill: 'paper', w: layer === 0 ? 1 : 0.8 });
-      if (layer === 0 && P.veins > 0.3) {
-        ctx.out.push({ paths: [[add(c, fromAngle(a, Rl * 0.3)), add(c, fromAngle(a + 0.05, Rl * 0.75))]], closed: false, fill: 'none', w: 0.5 });
-      }
+      const radial = fromAngle(a), tang = fromAngle(a - Math.PI / 2);
+      const w = (2 * Math.PI * Rl * 0.22) / np * 1.6;
+      const origin = add(c, add(mul(radial, Rl * 0.18), mul(tang, -w * 0.5)));
+      const toW = (p: V) => add(origin, add(mul(tang, p.x), mul(radial, p.y)));
+      const flat = lobeFlat(ctx, { h: Rl * 0.8, w, alpha: 90 * DEG, k, curl: 0.25, fan: 1.25, pointed: 0.15 });
+      ctx.out.push({ paths: [flat.outline.map(toW)], closed: true, fill: 'paper', w: layer === 0 ? 1 : 0.85 });
+      if (layer === 0 && P.veins > 0.2) for (const vn of flat.veins.slice(0, 1)) ctx.out.push({ paths: [vn.map(toW)], closed: false, fill: 'none', w: 0.42 });
     }
   }
-  ctx.out.push({ paths: [circle(c, R * 0.22)], closed: true, fill: 'paper', w: 0.9 });
-  ctx.out.push({ paths: [circle(c, R * 0.09, 12)], closed: true, fill: 'ink', w: 0.5 });
+  ctx.out.push({ paths: [circle(c, R * 0.24)], closed: true, fill: 'paper', w: 0.9 });
+  ctx.out.push({ paths: [circle(c, R * 0.13, 16)], closed: true, fill: 'none', w: 0.5 });
+  ctx.out.push({ paths: [circle(c, R * 0.05, 10)], closed: true, fill: 'ink', w: 0.4 });
+}
+
+/**
+ * Turn-over: the leaf tip folds back over itself, showing its underside.
+ * A strongly curled tip lobe continues the stem's curl; two fold lines mark
+ * where the leaf bends over.
+ */
+function drawTurnover(ctx: Ctx, r: Rib, size: number) {
+  const { P } = ctx;
+  const n = r.pts.length;
+  const kEnd = r.kap[n - 3] || r.sense;
+  const side = kEnd > 0 ? -1 : 1; // fold toward the outside of the curl
+  const w = size * 0.4;
+  const s0 = r.length - w * 0.6;
+  const m = mapper(r, side, s0);
+  const k = clamp(Math.round(P.fingers), 2, 5);
+  const flat = lobeFlat(ctx, { h: size * 0.7, w, alpha: 28 * DEG, k, curl: 2.2, fan: 0.95 });
+  ctx.out.push({ paths: [flat.outline.map(m)], closed: true, fill: 'paper', w: 1 });
+  for (const vn of flat.veins.slice(0, 1)) ctx.out.push({ paths: [vn.map(m)], closed: false, fill: 'none', w: 0.42 });
+  // fold lines across the root of the turned lobe
+  for (const f of [0.22, 0.36]) {
+    const y0 = 0.02 * size, y1 = 0.42 * size;
+    const line = hermite(v(w * f, y0), v(0.35, 1), v(w * f + size * 0.12, y1), v(0.7, 0.7), 0.4, 0.4, 8);
+    ctx.out.push({ paths: [line.map(m)], closed: false, fill: 'none', w: 0.42 });
+  }
 }
 
 /** A turned-over leaf tip: three fingers, the middle one leading, curling with `sense`. */
@@ -522,13 +786,13 @@ function drawSheath(ctx: Ctx, r: Rib, i: number, scale: number) {
   const { P } = ctx;
   const hw = Math.max(r.hw[i], 1.5);
   const s0 = r.s[i];
-  const reach = Math.max(hw * 2.2, ctx.minLobe * 1.6) * scale + (scale > 1 ? ctx.S.envCap0 * 0.25 : 0);
+  const reach = Math.max(hw * 2.7, ctx.minLobe * 2) * scale + (scale > 1 ? ctx.S.envCap0 * 0.25 : 0);
   const span = reach * 0.75;
   const k = clamp(Math.round(P.fingers), 2, 4);
   const back = s0 - reach * 0.55;
   for (const side of [-1, 1]) {
     const m0 = mapper(r, side, back);
-    const flat = lobeFlat(ctx, { h: reach, w: span, alpha: mix(58, 34, P.sweep) * DEG, k, curl: 0.9, fan: 0.9 });
+    const flat = lobeFlat(ctx, { h: reach, w: span, alpha: mix(48, 28, P.sweep) * DEG, k, curl: 1.1, fan: 0.9 });
     // drop the root across the stem's centre line
     const drop = (p: V) => v(p.x, p.y - hw * 1.25 * Math.max(0, 1 - p.y / (reach * 0.35)));
     const m = (p: V) => m0(drop(p));
@@ -538,3 +802,17 @@ function drawSheath(ctx: Ctx, r: Rib, i: number, scale: number) {
 }
 
 export { smoothPoly };
+
+/** Dev helper: one flat leaf (no stem) for close inspection. */
+export function devLeaf(P: Params, L: number, H: number): Shape[] {
+  const ctx: Ctx = { P, S: { scale: 600 } as any, rng: new Rng(P.seed + '|dev'), hash: null as any, out: [], minLobe: 3, ext: new Map() };
+  const env = (u: number) => Math.pow(Math.sin(Math.PI * clamp(0.06 + u * 0.98, 0, 1)), 0.6);
+  const lf = leafFlat(ctx, L, (x) => H * 0.6 * env(x / L), (x) => H * 0.33 * env(x / L), clamp(Math.round(mix(2.6, 4.2, P.lobeDensity)), 2, 5), 3);
+  const m = (p: V) => v(p.x + 40, 300 - p.y);
+  const out: Shape[] = [{ paths: [lf.outline.map(m)], closed: true, fill: 'paper', w: 1 }];
+  for (const l of lf.lines) out.push({ paths: [l.map(m)], closed: false, fill: 'none', w: 0.42 });
+  for (const e of lf.eyes) out.push({ paths: [e.map(m)], closed: true, fill: 'ink', w: 0.4 });
+  out.push({ paths: [lf.comma.map(m)], closed: true, fill: 'paper', w: 1 });
+  for (const l of lf.commaLines) out.push({ paths: [l.map(m)], closed: false, fill: 'none', w: 0.42 });
+  return out;
+}

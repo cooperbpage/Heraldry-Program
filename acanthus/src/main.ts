@@ -38,6 +38,7 @@ const GROUPS: Group[] = [
       { key: 'waves', label: 'Wave length', kind: 'range', min: 0, max: 1, step: 0.01 },
       { key: 'amplitude', label: 'Wave height', kind: 'range', min: 0, max: 1, step: 0.01 },
       { key: 'reverse', label: 'Reverse flow', kind: 'check' },
+      { key: 'symmetry', label: 'Mirror symmetry', kind: 'check', hint: 'Grow one quarter (or half) and mirror it, with motifs where the stems meet' },
     ],
   },
   {

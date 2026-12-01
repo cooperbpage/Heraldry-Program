@@ -11,6 +11,25 @@ export interface Region {
   bandHalf: number;
   /** Symmetry axis x for mirrored fills (region is the left half). */
   axisX: number | null;
+  /** Border symmetry: mirror lines (the region is one quadrant / half). */
+  mirrorX: number | null;
+  mirrorY: number | null;
+}
+
+/** Sutherland-Hodgman clip of a polygon against x>=c / x<=c / y>=c / y<=c. */
+export function clipHalf(poly: V[], axis: 'x' | 'y', c: number, keepGreater: boolean): V[] {
+  const out: V[] = [];
+  const inside = (p: V) => (keepGreater ? p[axis] >= c : p[axis] <= c);
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const ia = inside(a), ib = inside(b);
+    if (ia) out.push(a);
+    if (ia !== ib) {
+      const t = (c - a[axis]) / (b[axis] - a[axis]);
+      out.push(v(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+    }
+  }
+  return out;
 }
 
 function signedArea(p: V[]) {
@@ -140,7 +159,7 @@ export function makeRegion(P: Params): Region {
       }
       outer = ensureClockwise(clipped);
     }
-    return { bbox, outer, inner: null, frame, center: null, bandHalf: 0, axisX };
+    return { bbox, outer, inner: null, frame, center: null, bandHalf: 0, axisX, mirrorX: axisX, mirrorY: null };
   }
 
   // ---- border modes ----
@@ -152,10 +171,19 @@ export function makeRegion(P: Params): Region {
     const cy = H / 2;
     const outer = roundedRect(x0, cy - bh / 2, x1, cy + bh / 2, 0);
     const centerPts = resample([v(x0, cy), v(x1, cy)], 2);
+    const fbox = { x0, y0: cy - bh / 2, x1, y1: cy + bh / 2 };
+    if (P.symmetry) {
+      const cx = W / 2;
+      const half2 = ensureClockwise(clipHalf(outer, 'x', cx, true));
+      return {
+        bbox: { ...fbox, x0: cx }, outer: half2, inner: null, frame: [outer],
+        center: { pts: resample([v(cx, cy), v(x1, cy)], 2), closed: false }, bandHalf: bh / 2, axisX: null, mirrorX: cx, mirrorY: null,
+      };
+    }
     const pts = P.reverse ? centerPts.reverse() : centerPts;
     return {
-      bbox: { x0, y0: cy - bh / 2, x1, y1: cy + bh / 2 }, outer: ensureClockwise(outer), inner: null,
-      frame: [outer], center: { pts, closed: false }, bandHalf: bh / 2, axisX: null,
+      bbox: fbox, outer: ensureClockwise(outer), inner: null,
+      frame: [outer], center: { pts, closed: false }, bandHalf: bh / 2, axisX: null, mirrorX: null, mirrorY: null,
     };
   }
   const rc = band * (0.3 + P.corner * 1.1);
@@ -170,8 +198,35 @@ export function makeRegion(P: Params): Region {
     inner = resample(smoothPoly(offsetClosed(center, -half), 3, true), 2, true);
   }
   outer = ensureClockwise(outer); inner = ensureClockwise(inner);
+  if (P.symmetry) {
+    // grow one sector and mirror it: a quadrant for rect / oval, a half for the shield
+    const cx = W / 2, cy = H / 2;
+    const quad = P.shape !== 'shield';
+    let o2 = clipHalf(outer, 'x', cx, true), i2 = clipHalf(inner, 'x', cx, true);
+    if (quad) { o2 = clipHalf(o2, 'y', cy, false); i2 = clipHalf(i2, 'y', cy, false); }
+    // centre path: from the top centre, clockwise, to the next mirror line
+    const n = center.length;
+    let start = 0, best = Infinity;
+    for (let i = 0; i < n; i++) {
+      const d = Math.abs(center[i].x - cx) + (center[i].y < cy ? 0 : 1e6);
+      if (d < best) { best = d; start = i; }
+    }
+    const path: V[] = [];
+    for (let k = 0; k < n; k++) {
+      const p = center[(start + k) % n];
+      if (k > 4 && (quad ? p.y > cy : p.x < cx)) break;
+      if (p.x >= cx - 0.5) path.push(p);
+    }
+    path[0] = v(cx, path[0].y);
+    if (quad) path[path.length - 1] = v(path[path.length - 1].x, cy);
+    return {
+      bbox: { x0: cx, y0, x1, y1: quad ? cy : y1 }, outer: ensureClockwise(o2), inner: i2.length > 2 ? ensureClockwise(i2) : null,
+      frame: [outer, inner], center: { pts: resample(path, 2), closed: false }, bandHalf: half, axisX: null,
+      mirrorX: cx, mirrorY: quad ? cy : null,
+    };
+  }
   const pts = P.reverse ? center.slice().reverse() : center;
-  return { bbox, outer, inner, frame: [outer, inner], center: { pts, closed: true }, bandHalf: half, axisX: null };
+  return { bbox, outer, inner, frame: [outer, inner], center: { pts, closed: true }, bandHalf: half, axisX: null, mirrorX: null, mirrorY: null };
 }
 
 /** Distance from p to a polyline (brute force; used sparingly). */

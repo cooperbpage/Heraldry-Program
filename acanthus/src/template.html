@@ -29,8 +29,8 @@
   main { display:flex; flex-direction:column; min-width:0; }
   #top { display:flex; align-items:center; gap:10px; padding:8px 14px; border-bottom:1px solid var(--line); background:var(--panel); }
   #status { color:var(--muted); font-style:italic; margin-left:auto; }
-  #stage { flex:1; overflow:auto; display:flex; align-items:center; justify-content:center; padding:18px; }
-  #stage svg { max-width:100%; max-height:100%; height:auto; box-shadow: 0 2px 14px rgba(60,40,20,.18); background:#fff; }
+  #stage { flex:1; min-height:0; overflow:auto; display:flex; align-items:center; justify-content:center; padding:18px; }
+  #stage svg { max-width:100%; max-height:calc(100vh - 90px); width:auto; height:auto; box-shadow: 0 2px 14px rgba(60,40,20,.18); background:#fff; }
   label.seed { display:flex; gap:6px; align-items:center; }
   label.seed input { width:120px; font-family: Consolas, monospace; }
 </style>
